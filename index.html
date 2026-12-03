@@ -749,6 +749,7 @@
         <span class="sdot"></span><span id="syncTxt">Solo local</span>
       </button>
       <button class="icon-btn" id="themeBtn" title="Cambiar tema">🌙</button>
+      <button class="sync-pill" id="logoutBtn" title="Cerrar sesión">👤 <span id="userTxt"></span> · Salir</button>
     </div>
   </header>
 
@@ -1057,7 +1058,51 @@
 <div id="toast"></div>
 <div id="tip"></div>
 
+<div class="overlay show" id="loginOverlay" style="display:none">
+  <div class="card modal" id="loginModal">
+    <h2>👤 Iniciar sesión</h2>
+    <div class="sub">Cada persona entra con su usuario y solo ve sus propios registros.</div>
+    <input id="loginUser" type="text" placeholder="Usuario" autocomplete="username" autocapitalize="none">
+    <input id="loginPass" type="password" placeholder="Contraseña" autocomplete="current-password" style="margin-top:8px">
+    <div class="pin-msg" id="loginMsg"></div>
+    <div class="data-actions"><button id="loginOk">Entrar</button></div>
+  </div>
+</div>
 <script>
+/* usuarios: la contraseña se guarda solo como huella SHA-256; Apps Script vuelve a validarla */
+const USUARIOS = {
+  valeria: { rol: "redes",   nombre: "Valeria",        hash: "2a1508a30cb76771f81cacaf95aa0057d8408b87721319e79527850d9f95aee1" },
+  contact: { rol: "contact", nombre: "Contact Center", hash: "61b07103211912c8d6f7cbc6665af164395cfff7de10d7468c1fae4e12883448" },
+  fabian:  { rol: "admin",   nombre: "Fabian",         hash: "f52b8a90b0bb0d119e0289417852a0d0decc51e9d3659cf3a3003a5c40ccbe2e" },
+};
+async function sha256(t) {
+  const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(t));
+  return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, "0")).join("");
+}
+document.getElementById("loginOk").onclick = async () => {
+  const u = document.getElementById("loginUser").value.trim().toLowerCase();
+  const pw = document.getElementById("loginPass").value;
+  const info = USUARIOS[u];
+  if (info && await sha256(pw) === info.hash) {
+    localStorage.setItem("responding_eth_sesion", JSON.stringify({ user: u, pass: pw, rol: info.rol, nombre: info.nombre }));
+    location.reload();
+  } else document.getElementById("loginMsg").textContent = "❌ Usuario o contraseña incorrectos";
+};
+document.getElementById("loginPass").addEventListener("keydown", e => { if (e.key === "Enter") document.getElementById("loginOk").onclick(); });
+</script>
+
+<script>
+/* ================= Sesión y permisos ================= */
+let SESION = null;
+try { SESION = JSON.parse(localStorage.getItem("responding_eth_sesion") || "null"); } catch (e) {}
+if (!SESION || !USUARIOS[SESION.user] || USUARIOS[SESION.user].rol !== SESION.rol) {
+  localStorage.removeItem("responding_eth_sesion");
+  document.getElementById("loginOverlay").style.display = "";
+  throw new Error("sin sesión");
+}
+const ROL = SESION.rol;
+/* redes (Valeria) solo ve lo que registra en Registro; contact solo lo de Contact; admin todo */
+const puede = ev => ROL === "admin" || (ROL === "redes" ? ev.who === "andrea" : ev.who !== "andrea");
 "use strict";
 
 /* ================= Interfaz (workspace) ================= */
@@ -1146,6 +1191,7 @@ try {
   const raw = localStorage.getItem(LS_KEY);
   if (raw) { const p = JSON.parse(raw); if (p && Array.isArray(p.events)) state = p; }
 } catch (e) { /* datos corruptos: empezar limpio */ }
+state.events = state.events.filter(puede);
 
 function save() { localStorage.setItem(LS_KEY, JSON.stringify(state)); }
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -1218,6 +1264,7 @@ const FMT_DIA = new Intl.DateTimeFormat("es-MX", { weekday: "long", day: "numeri
 function addEvent(who, tipo, cuenta, red, cantidad, fechaKey, texto) {
   cantidad = Math.max(1, Math.min(999, Math.round(Number(cantidad) || 0)));
   if (!cantidad) return;
+  if (!puede({ who })) { toast("🔒 Tu usuario no puede registrar aquí"); return; }
   const ev = { id: uid(), ts: tsForDate(fechaKey), who, tipo, cuenta: cuenta || "", red: red || "", cantidad, texto: texto ? String(texto).slice(0, 500) : "" };
   state.events.push(ev);
   save();
@@ -1287,7 +1334,7 @@ async function postSync(payload) {
     const res = await fetch(sel.syncUrl, {
       method: "POST",
       headers: { "Content-Type": "text/plain;charset=utf-8" },
-      body: JSON.stringify(Object.assign({ interfaz }, payload)),
+      body: JSON.stringify(Object.assign({ interfaz, user: SESION.user, pass: SESION.pass }, payload)),
       redirect: "follow",
       signal: ctrl.signal,
     });
@@ -1314,6 +1361,7 @@ async function syncNow() {
       adds: sent.filter(p => p.op === "add").map(p => p.ev),
       deletes: sent.filter(p => p.op === "del").map(p => p.id),
     });
+    if (data && data.error === "login") { localStorage.removeItem("responding_eth_sesion"); location.reload(); return; }
     if (!data || !data.ok || !Array.isArray(data.events)) throw new Error("respuesta inválida");
     /* quitar de la cola solo lo que sí se envió */
     pending = pending.filter(p => sent.indexOf(p) === -1);
@@ -1326,7 +1374,7 @@ async function syncNow() {
                    tipo: String(e.tipo || "mensaje"), cuenta: e.cuenta ? String(e.cuenta) : "",
                    red: e.red ? String(e.red) : "", cantidad: Number(e.cantidad) || 0,
                    texto: e.texto ? String(e.texto) : "" }))
-      .filter(e => e.cantidad > 0);
+      .filter(e => e.cantidad > 0 && puede(e));
     const haveIds = new Set(evs.map(e => e.id));
     for (const p of pending) if (p.op === "add" && !haveIds.has(p.ev.id)) evs.push(p.ev);
     evs.sort((a, b) => a.ts - b.ts);
@@ -1622,6 +1670,17 @@ document.querySelectorAll("nav.tabs button").forEach(b => {
     renderAll(); // re-render para animar gráficas al entrar
   };
 });
+/* ocultar lo que no le toca a cada usuario */
+document.getElementById("userTxt").textContent = SESION.nombre;
+document.getElementById("logoutBtn").onclick = () => { localStorage.removeItem("responding_eth_sesion"); location.reload(); };
+{
+  const ocultar = ROL === "redes" ? "contact" : ROL === "contact" ? "registro" : "";
+  if (ocultar) {
+    document.querySelector('nav.tabs button[data-tab="' + ocultar + '"]').style.display = "none";
+    document.getElementById("tab-" + ocultar).style.display = "none";
+    if (ocultar === "registro") document.querySelector('nav.tabs button[data-tab="contact"]').click();
+  }
+}
 
 /* filtros de rango */
 document.querySelectorAll("#filters button").forEach(b => {
@@ -2172,7 +2231,7 @@ document.getElementById("wipeBtn").onclick = () => requireAdmin(() => {
 
 /* ================= Candado de administrador ================= */
 const ADMIN_PASS = "DIMELOPAPI";
-let adminOk = false, pendingAdminFn = null;
+let adminOk = ROL === "admin", pendingAdminFn = null;
 function requireAdmin(fn) {
   if (adminOk) { fn(); return; }
   pendingAdminFn = fn;

@@ -20,11 +20,31 @@ var SHEET_BY_INTERFAZ = {
   gerontologia: "registros_gerontologia"
 };
 
+/* usuarios del dashboard: redes = Valeria (solo lo que registra en Registro),
+   contact = Contact Center (solo lo de Contact), admin = Fabian (todo).
+   Aquí solo va la huella SHA-256 de cada contraseña (la misma que en index.html). */
+var USUARIOS = {
+  valeria: { hash: "2a1508a30cb76771f81cacaf95aa0057d8408b87721319e79527850d9f95aee1", rol: "redes" },
+  contact: { hash: "61b07103211912c8d6f7cbc6665af164395cfff7de10d7468c1fae4e12883448", rol: "contact" },
+  fabian:  { hash: "f52b8a90b0bb0d119e0289417852a0d0decc51e9d3659cf3a3003a5c40ccbe2e", rol: "admin" }
+};
+
+function sha256(t) {
+  return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, t, Utilities.Charset.UTF_8)
+    .map(function (b) { return ("0" + (b & 255).toString(16)).slice(-2); }).join("");
+}
+
+function puede(rol, who) {
+  if (rol === "admin") return true;
+  if (rol === "redes") return who === "andrea";
+  return who !== "andrea";
+}
+
 function sheetNameFor(interfaz) {
   return SHEET_BY_INTERFAZ[interfaz] || SHEET_BY_INTERFAZ.equilibrio;
 }
 
-function doGet(e) { return handle({ interfaz: e && e.parameter ? e.parameter.interfaz : "" }); }
+function doGet(e) { return json({ ok: false, error: "login" }); }
 
 function doPost(e) {
   var d = {};
@@ -33,6 +53,9 @@ function doPost(e) {
 }
 
 function handle(d) {
+  var u = USUARIOS[String(d.user || "").toLowerCase()];
+  if (!u || u.hash !== sha256(String(d.pass || ""))) return json({ ok: false, error: "login" });
+  var rol = u.rol;
   var lock = LockService.getScriptLock();
   var gotLock = lock.tryLock(10000);
   if (!gotLock) return json({ ok: false, error: "ocupado, intenta de nuevo" });
@@ -46,7 +69,7 @@ function handle(d) {
       var vals = sh.getDataRange().getValues();
       var rows = [];
       for (var i = 1; i < vals.length; i++) {
-        if (dels.indexOf(String(vals[i][0])) !== -1) rows.push(i + 1);
+        if (dels.indexOf(String(vals[i][0])) !== -1 && puede(rol, String(vals[i][2]))) rows.push(i + 1);
       }
       rows.reverse().forEach(function (r) { sh.deleteRow(r); });
     }
@@ -58,7 +81,7 @@ function handle(d) {
       var ids = {};
       for (var j = 1; j < vals2.length; j++) ids[String(vals2[j][0])] = true;
       adds.forEach(function (ev) {
-        if (!ev || !ev.id || ids[String(ev.id)]) return;
+        if (!ev || !ev.id || ids[String(ev.id)] || !puede(rol, String(ev.who || ""))) return;
         sh.appendRow([
           String(ev.id), Number(ev.ts), String(ev.who || ""), String(ev.tipo || ""),
           ev.cuenta ? String(ev.cuenta) : "", ev.red ? String(ev.red) : "",
@@ -73,7 +96,7 @@ function handle(d) {
     var vals3 = sh.getDataRange().getValues();
     for (var k = 1; k < vals3.length; k++) {
       var r = vals3[k];
-      if (!r[0]) continue;
+      if (!r[0] || !puede(rol, String(r[2]))) continue;
       out.push({
         id: String(r[0]), ts: Number(r[1]), who: String(r[2]), tipo: String(r[3]),
         cuenta: r[4] ? String(r[4]) : "", red: r[5] ? String(r[5]) : "",
