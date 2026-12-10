@@ -1093,7 +1093,58 @@
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
   }
+
+  /* ===== logos de marca (sin efectos sobre el logo, en placa Beige Marfil) ===== */
+  aside.side .brand { display: block; background: #F4EDE3; border-radius: 22px; padding: 16px 14px 12px; text-align: center;
+    box-shadow: 0 10px 26px -14px rgba(0,0,0,.45); animation: dropIn .7s both; }
+  .brand-logo { display: block; width: 100%; height: auto; margin: 0 auto; }
+  .brand-logo.b-gero { display: none; max-width: 190px; }
+  :root[data-interfaz="gerontologia"] .brand-logo.b-eth { display: none; }
+  :root[data-interfaz="gerontologia"] .brand-logo.b-gero { display: block; }
+  .brand-sub { margin-top: 8px; font-size: 11px; font-weight: 700; letter-spacing: 2.5px; text-transform: uppercase; color: #1F3A5F; }
+  .login-logo { display: block; width: 240px; max-width: 80%; margin: 0 auto 18px; }
+  @media (max-width: 999px) {
+    aside.side .brand { flex: 0 0 auto; padding: 10px 14px 8px; }
+    .brand-logo { width: 170px; }
+    .brand-logo.b-gero { max-width: 130px; }
+  }
+
+  /* ===== legibilidad: saludo en blanco, vidrio más sólido, textos con más contraste ===== */
+  #greet { background: none !important; color: #fff !important; -webkit-text-fill-color: #fff; animation: dropIn .7s both !important;
+    text-shadow: 0 2px 4px rgba(15,30,45,.55), 0 6px 26px rgba(15,30,45,.55); }
+  #hdrDate { color: #fff !important; font-weight: 600; text-shadow: 0 1px 3px rgba(15,30,45,.7), 0 2px 14px rgba(15,30,45,.5); }
+  :root { --glass: rgba(250,246,240,0.84); --glass-strong: rgba(255,252,247,0.92); --muted: #55616b; --text-2: #3a4652; }
+  :root[data-theme="dark"] { --glass: rgba(12,24,38,0.80); --glass-strong: rgba(14,28,44,0.90); --muted: #b4c0ca; --text-2: #e2e6ea; }
+  .card .sub, .tile .t-sub { color: var(--text-2); }
+  /* mensajes motivacionales */
+  .motiv { display: inline-flex; align-items: center; gap: 8px; margin-top: 10px; padding: 8px 14px; border-radius: 999px;
+    background: rgba(31,58,95,.78); color: #F4EDE3; font-size: 13px; font-weight: 600; border: 1px solid rgba(255,255,255,.18);
+    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); box-shadow: 0 10px 24px -12px rgba(0,0,0,.5);
+    transition: opacity .45s ease, transform .45s ease; max-width: 100%; }
+  .motiv.out { opacity: 0; transform: translateY(8px); }
+  .motiv .m-ic { animation: wiggle 2.4s ease-in-out infinite; }
+  .cheer { position: fixed; left: 50%; top: 22%; z-index: 200; transform: translate(-50%, 0); pointer-events: none;
+    background: linear-gradient(135deg, #3F7A89, #1F3A5F); color: #fff; padding: 16px 24px; border-radius: 22px; font-weight: 800; font-size: 18px;
+    text-align: center; box-shadow: 0 24px 60px -18px rgba(31,58,95,.8); border: 2px solid #A7BA8D; animation: cheer 2.8s cubic-bezier(.34,1.56,.64,1) forwards; }
+  .cheer small { display: block; font-size: 12.5px; font-weight: 600; opacity: .9; margin-top: 4px; }
+  @keyframes cheer { 0% { opacity: 0; transform: translate(-50%, 30px) scale(.6); } 12%,80% { opacity: 1; transform: translate(-50%, 0) scale(1); } 100% { opacity: 0; transform: translate(-50%, -30px) scale(.9); } }
+  .confetti { position: fixed; top: -12px; width: 9px; height: 14px; z-index: 199; pointer-events: none; border-radius: 2px; animation: fall linear forwards; }
+  @keyframes fall { to { transform: translateY(105vh) rotate(720deg); opacity: .2; } }
+
+  /* logo blanco oficial directo sobre la barra azul (Gerontología conserva su placa clara) */
+  :root:not([data-interfaz="gerontologia"]) aside.side .brand { background: none; box-shadow: none; padding: 8px 6px 6px; }
+  :root:not([data-interfaz="gerontologia"]) .brand-sub { color: rgba(244,237,227,.8); border-top: 1px solid rgba(255,255,255,.18); padding-top: 10px; margin-top: 12px; }
+  aside.side { background: linear-gradient(170deg, rgba(63,122,137,.78), rgba(31,58,95,.86)); }
+  :root[data-theme="dark"] aside.side { background: linear-gradient(170deg, rgba(31,58,95,.75), rgba(10,22,36,.88)); }
+  :root[data-interfaz="gerontologia"] aside.side { background: rgba(60,36,110,.55); }
+  @media (max-width: 640px) {
+    :root:not([data-interfaz="gerontologia"]) aside.side { background: linear-gradient(170deg, #3F7A89, #1F3A5F) !important; }
+    :root:not([data-interfaz="gerontologia"]) .side-foot .sync-pill { color: #fff; background: rgba(255,255,255,.14); border-color: rgba(255,255,255,.25); }
+    :root:not([data-interfaz="gerontologia"]) .brand-sub { display: none; }
+  }
 </style>
+<link rel="icon" type="image/png" href="assets/icono-eth.png">
+<link rel="apple-touch-icon" href="assets/icono-eth.png">
 </head>
 <body>
 <div class="blobs"><div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div><div class="blob b4"></div></div>
@@ -1102,11 +1153,9 @@
 
   <aside class="side">
     <div class="brand">
-      <div class="logo">R</div>
-      <div>
-        <h1>Responding</h1>
-        <p>Equilibrio Total</p>
-      </div>
+      <img class="brand-logo b-eth" src="assets/logo-eth-blanco.png" alt="Equilibrio Total">
+      <img class="brand-logo b-gero" src="assets/logo-gero.png" alt="Autonomía con sentido · Club Gerontológico">
+      <div class="brand-sub">Responding</div>
     </div>
     <div class="side-sec">Menú</div>
     <nav class="tabs">
@@ -1127,6 +1176,7 @@
     <div>
       <h1 id="greet">Hola 👋</h1>
       <p id="hdrDate"></p>
+      <div class="motiv" id="motiv"><span class="m-ic">✨</span><span id="motivTxt"></span></div>
     </div>
     <div class="acts">
       <select class="interfaz-sel" id="interfazSel" title="Interfaz de trabajo"></select>
@@ -1437,6 +1487,7 @@
 
 <div class="overlay show" id="loginOverlay" style="display:none">
   <div class="card modal" id="loginModal">
+    <img class="login-logo" src="assets/logo-eth.png" alt="Equilibrio Total">
     <h2>Hola <span>de nuevo</span></h2>
     <div class="sub">Cada persona entra con su usuario y solo ve sus propios registros.</div>
     <input id="loginUser" type="text" placeholder="Usuario" autocomplete="username" autocapitalize="none">
@@ -2059,7 +2110,6 @@ document.querySelectorAll("nav.tabs button").forEach(b => {
 /* ocultar lo que no le toca a cada usuario */
 document.getElementById("userTxt").textContent = SESION.nombre;
 document.getElementById("greet").textContent = "Hola, " + SESION.nombre + " 👋";
-document.querySelector("aside.side .brand p").textContent = interfaz === "gerontologia" ? "Gerontología" : "Equilibrio Total";
 document.getElementById("logoutBtn").onclick = () => { localStorage.removeItem("responding_eth_sesion"); location.reload(); };
 {
   const ocultar = ROL === "redes" ? "contact" : ROL === "contact" ? "registro" : "";
@@ -3058,5 +3108,58 @@ manShowBrand();
 })();
 </script>
 
+<script>
+/* ===== mensajes motivacionales ===== */
+(() => {
+  const nombre = (JSON.parse(localStorage.getItem("responding_eth_sesion") || "{}").nombre) || "";
+  const frases = [
+    "Cada respuesta es una persona más cerca de vivir sin dolor.",
+    "Tu atención hace la diferencia: responde con calma y cariño.",
+    "Un mensaje bien contestado hoy es un paciente mañana.",
+    "Vas muy bien, " + (nombre || "equipo") + ". ¡Sigue así!",
+    "Escuchar también es cuidar. 💙",
+    "La constancia gana: un registro a la vez.",
+    "Detrás de cada comentario hay alguien que busca ayuda.",
+    "Todos merecen vivir sin dolor.",
+    "Hoy es un gran día para ayudar a alguien a moverse mejor.",
+    "Pequeños pasos, grandes recuperaciones. 🌿"
+  ];
+  const box = document.getElementById("motiv"), txt = document.getElementById("motivTxt");
+  if (!box) return;
+  let i = Math.floor(Math.random() * frases.length);
+  txt.textContent = frases[i];
+  setInterval(() => {
+    box.classList.add("out");
+    setTimeout(() => { i = (i + 1) % frases.length; txt.textContent = frases[i]; box.classList.remove("out"); }, 450);
+  }, 9000);
+  // festejo al llegar a metas del día
+  const metas = { 1: ["¡Primera del día! 🎉", "Arrancamos con todo"], 10: ["¡Ya van 10! 🔥", "Excelente ritmo"],
+    25: ["¡25 respuestas! 💪", "Eres imparable"], 50: ["¡50! 🏆", "Día de campeonato"], 100: ["¡100 respuestas! 🚀", "Leyenda del equipo"] };
+  const hc = document.getElementById("heroCount"); if (!hc) return;
+  let prev = +hc.textContent.replace(/\D/g, "") || 0, listo = false;
+  setTimeout(() => { prev = +hc.textContent.replace(/\D/g, "") || 0; listo = true; }, 2500);
+  const festeja = ([t, sub]) => {
+    const c = document.createElement("div"); c.className = "cheer"; c.innerHTML = t + "<small>" + sub + "</small>";
+    document.body.appendChild(c); setTimeout(() => c.remove(), 2900);
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const cols = ["#3F7A89", "#A7BA8D", "#1F3A5F", "#F4EDE3", "#DADADA"];
+    for (let k = 0; k < 40; k++) {
+      const f = document.createElement("span"); f.className = "confetti";
+      f.style.cssText = `left:${Math.random()*100}vw;background:${cols[k % 5]};animation-duration:${1.6 + Math.random()*1.6}s;animation-delay:${Math.random()*.4}s`;
+      document.body.appendChild(f); setTimeout(() => f.remove(), 3800);
+    }
+  };
+  let tmr;
+  new MutationObserver(() => {
+    if (!listo) return;
+    clearTimeout(tmr);
+    tmr = setTimeout(() => { // espera a que termine el conteo animado
+      const v = +hc.textContent.replace(/\D/g, "") || 0;
+      Object.keys(metas).map(Number).forEach(m => { if (prev < m && v >= m) festeja(metas[m]); });
+      prev = v;
+    }, 1100);
+  }).observe(hc, { childList: true, characterData: true, subtree: true });
+})();
+</script>
 </body>
 </html>
