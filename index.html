@@ -1071,7 +1071,8 @@
 <script>
 /* usuarios: la contraseña se guarda solo como huella SHA-256; Apps Script vuelve a validarla */
 const USUARIOS = {
-  valeria: { rol: "redes",   nombre: "Valeria",        hash: "2a1508a30cb76771f81cacaf95aa0057d8408b87721319e79527850d9f95aee1" },
+  valeria:  { rol: "redes",   nombre: "Valeria", solo: "gerontologia", hash: "2a1508a30cb76771f81cacaf95aa0057d8408b87721319e79527850d9f95aee1" },
+  fernanda: { rol: "contact", nombre: "Fernanda",       hash: "eede819f9f5ca767055577402855256d7b0da1c51b0c850eeeaa051f766962c1" },
   contact: { rol: "contact", nombre: "Contact Center", hash: "61b07103211912c8d6f7cbc6665af164395cfff7de10d7468c1fae4e12883448" },
   fabian:  { rol: "admin",   nombre: "Fabian",         hash: "1901878a89cb346172aa6db75b8b4abd3efac26626a5a13bb21d72899bd14649" },
 };
@@ -1101,6 +1102,9 @@ if (!SESION || !USUARIOS[SESION.user] || USUARIOS[SESION.user].rol !== SESION.ro
   throw new Error("sin sesión");
 }
 const ROL = SESION.rol;
+/* usuarios limitados a una sola interfaz (Valeria: solo Gerontología) */
+const SOLO = USUARIOS[SESION.user].solo || "";
+if (SOLO) localStorage.setItem("responding_eth_interfaz", SOLO);
 /* redes (Valeria) solo ve lo que registra en Registro; contact solo lo de Contact; admin todo */
 const puede = ev => ROL === "admin" || (ROL === "redes" ? ev.who === "andrea" : ev.who !== "andrea");
 "use strict";
@@ -1714,6 +1718,7 @@ customToInput.addEventListener("change", onCustomChange);
 
 /* interfaz (workspace) */
 const interfazSel = document.getElementById("interfazSel");
+if (SOLO) interfazSel.style.display = "none";
 INTERFACES.forEach(i => {
   const o = document.createElement("option");
   o.value = i.id; o.textContent = i.nombre;

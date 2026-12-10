@@ -24,7 +24,8 @@ var SHEET_BY_INTERFAZ = {
    contact = Contact Center (solo lo de Contact), admin = Fabian (todo).
    Aquí solo va la huella SHA-256 de cada contraseña (la misma que en index.html). */
 var USUARIOS = {
-  valeria: { hash: "2a1508a30cb76771f81cacaf95aa0057d8408b87721319e79527850d9f95aee1", rol: "redes" },
+  valeria:  { hash: "2a1508a30cb76771f81cacaf95aa0057d8408b87721319e79527850d9f95aee1", rol: "redes", solo: "gerontologia" },
+  fernanda: { hash: "eede819f9f5ca767055577402855256d7b0da1c51b0c850eeeaa051f766962c1", rol: "contact" },
   contact: { hash: "61b07103211912c8d6f7cbc6665af164395cfff7de10d7468c1fae4e12883448", rol: "contact" },
   fabian:  { hash: "1901878a89cb346172aa6db75b8b4abd3efac26626a5a13bb21d72899bd14649", rol: "admin" }
 };
@@ -56,6 +57,7 @@ function handle(d) {
   var u = USUARIOS[String(d.user || "").toLowerCase()];
   if (!u || u.hash !== sha256(String(d.pass || ""))) return json({ ok: false, error: "login" });
   var rol = u.rol;
+  if (u.solo && d.interfaz !== u.solo) return json({ ok: false, error: "sin acceso a esta interfaz" });
   var lock = LockService.getScriptLock();
   var gotLock = lock.tryLock(10000);
   if (!gotLock) return json({ ok: false, error: "ocupado, intenta de nuevo" });
