@@ -1160,6 +1160,20 @@
   .topbar .acts { align-items: flex-end; }
   @media (max-width: 640px) { .area-btns button { font-size: 12px; padding: 8px 11px; } }
   :root[data-interfaz="gerontologia"] .area-btns { background: rgba(75,42,134,.78); }
+
+  /* ===== inicio de sesión: siempre claro y con colores ETH, sin importar el modo del equipo ===== */
+  #loginOverlay { background: linear-gradient(160deg, rgba(31,58,95,.55), rgba(63,122,137,.45)); }
+  #loginModal { --hero-a: #3F7A89; --hero-b: #1F3A5F; color: #1E1E1E; color-scheme: light;
+    background: rgba(250,246,240,.96) !important; border: 1px solid rgba(255,255,255,.8); }
+  #loginModal h2 { color: #1E1E1E; }
+  #loginModal .sub { color: #3a4652 !important; font-size: 13px; }
+  #loginModal input { background: #ffffff !important; color: #1E1E1E !important; -webkit-text-fill-color: #1E1E1E;
+    caret-color: #3F7A89; border: 1.5px solid #DADADA !important; font-size: 16px !important; padding: 14px 16px !important; margin-top: 10px; }
+  #loginModal input::placeholder { color: #7d8790; -webkit-text-fill-color: #7d8790; opacity: 1; }
+  #loginModal input:focus { outline: none; border-color: #3F7A89 !important; box-shadow: 0 0 0 4px rgba(63,122,137,.18); }
+  #loginModal input:-webkit-autofill { -webkit-box-shadow: 0 0 0 40px #fff inset !important; -webkit-text-fill-color: #1E1E1E !important; }
+  #loginModal #loginOk { margin-top: 18px; }
+  #loginModal .login-slogan { color: #1F3A5F; }
 </style>
 <link rel="icon" type="image/png" href="assets/icono-eth.png">
 <link rel="apple-touch-icon" href="assets/icono-eth.png">
