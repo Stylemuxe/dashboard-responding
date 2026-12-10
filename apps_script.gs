@@ -26,7 +26,8 @@ var SHEET_BY_INTERFAZ = {
 var USUARIOS = {
   valeria:  { hash: "2a1508a30cb76771f81cacaf95aa0057d8408b87721319e79527850d9f95aee1", rol: "redes", solo: "gerontologia" },
   fernanda: { hash: "eede819f9f5ca767055577402855256d7b0da1c51b0c850eeeaa051f766962c1", rol: "contact" },
-  fabian:  { hash: "1901878a89cb346172aa6db75b8b4abd3efac26626a5a13bb21d72899bd14649", rol: "admin" }
+  fabian:  { hash: "1901878a89cb346172aa6db75b8b4abd3efac26626a5a13bb21d72899bd14649", rol: "admin" },
+  irvin:   { hash: "9d0c7b1d8c0a50e832f5b33c3f3200c73cd53dab9fabc4e779d604ed5932474b", rol: "admin" }
 };
 
 function sha256(t) {
