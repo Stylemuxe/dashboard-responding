@@ -1142,6 +1142,24 @@
     :root:not([data-interfaz="gerontologia"]) .side-foot .sync-pill { color: #fff; background: rgba(255,255,255,.14); border-color: rgba(255,255,255,.25); }
     :root:not([data-interfaz="gerontologia"]) .brand-sub { display: none; }
   }
+
+  /* ===== interruptor de área (Equilibrio / Gerontología) ===== */
+  .area-sw { display: flex; flex-direction: column; gap: 5px; align-items: flex-start; }
+  .area-lbl { font-size: 10.5px; font-weight: 700; letter-spacing: 1.2px; text-transform: uppercase; color: #fff;
+    text-shadow: 0 1px 3px rgba(15,30,45,.7); padding-left: 6px; }
+  .area-btns { position: relative; display: flex; padding: 4px; border-radius: 999px; background: rgba(31,58,95,.78);
+    border: 1px solid rgba(255,255,255,.22); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    box-shadow: 0 10px 26px -12px rgba(0,0,0,.55); }
+  .area-btns button { position: relative; z-index: 1; border: 0; background: none; color: rgba(244,237,227,.85); cursor: pointer;
+    font: 700 13px "Montserrat", sans-serif; padding: 9px 16px; border-radius: 999px; white-space: nowrap; transition: color .35s; }
+  .area-btns button:hover { color: #fff; }
+  .area-btns button.on { color: #1F3A5F; }
+  :root[data-interfaz="gerontologia"] .area-btns button.on { color: #4b2a86; }
+  .area-knob { position: absolute; z-index: 0; top: 4px; bottom: 4px; left: 4px; width: 0; border-radius: 999px; background: #F4EDE3;
+    box-shadow: 0 4px 14px -4px rgba(0,0,0,.4); transition: transform .45s cubic-bezier(.34,1.56,.64,1), width .45s cubic-bezier(.34,1.56,.64,1); }
+  .topbar .acts { align-items: flex-end; }
+  @media (max-width: 640px) { .area-btns button { font-size: 12px; padding: 8px 11px; } }
+  :root[data-interfaz="gerontologia"] .area-btns { background: rgba(75,42,134,.78); }
 </style>
 <link rel="icon" type="image/png" href="assets/icono-eth.png">
 <link rel="apple-touch-icon" href="assets/icono-eth.png">
@@ -1179,7 +1197,11 @@
       <div class="motiv" id="motiv"><span class="m-ic">✨</span><span id="motivTxt"></span></div>
     </div>
     <div class="acts">
-      <select class="interfaz-sel" id="interfazSel" title="Interfaz de trabajo"></select>
+      <div class="area-sw" id="areaSw">
+        <span class="area-lbl">Cambiar de área</span>
+        <div class="area-btns" id="areaBtns"><span class="area-knob"></span></div>
+      </div>
+      <select class="interfaz-sel" id="interfazSel" title="Interfaz de trabajo" hidden></select>
       <button class="sync-pill" id="syncPill" title="Sincronización con Google Sheets">
         <span class="sdot"></span><span id="syncTxt">Solo local</span>
       </button>
@@ -2163,6 +2185,28 @@ interfazSel.onchange = () => {
   localStorage.setItem(INTERFAZ_KEY, interfazSel.value);
   location.reload();
 };
+/* interruptor visible de área: Equilibrio Total / Gerontología */
+(() => {
+  const wrap = document.getElementById("areaSw"), btns = document.getElementById("areaBtns"), knob = btns.querySelector(".area-knob");
+  if (SOLO) { wrap.style.display = "none"; return; }
+  const ICON = { equilibrio: "🏥", gerontologia: "🌿" };
+  INTERFACES.forEach(i => {
+    const b = document.createElement("button");
+    b.type = "button"; b.dataset.area = i.id; b.className = i.id === interfaz ? "on" : "";
+    b.innerHTML = `<span>${ICON[i.id] || "•"}</span> ${i.nombre}`;
+    b.title = "Cambiar a " + i.nombre;
+    b.onclick = () => {
+      if (i.id === interfaz) return;
+      btns.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); place();
+      setTimeout(() => { interfazSel.value = i.id; interfazSel.onchange(); }, 380);
+    };
+    btns.appendChild(b);
+  });
+  const place = () => { const on = btns.querySelector("button.on"); if (!on) return;
+    knob.style.width = on.offsetWidth + "px"; knob.style.transform = `translateX(${on.offsetLeft - 4}px)`; };
+  requestAnimationFrame(place); addEventListener("resize", place);
+  document.fonts && document.fonts.ready.then(place);
+})();
 
 /* tema */
 const themeBtn = document.getElementById("themeBtn");
