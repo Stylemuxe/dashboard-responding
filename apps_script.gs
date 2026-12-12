@@ -25,7 +25,7 @@ var SHEET_BY_INTERFAZ = {
    Aquí solo va la huella SHA-256 de cada contraseña (la misma que en index.html). */
 var USUARIOS = {
   valeria:  { hash: "2a1508a30cb76771f81cacaf95aa0057d8408b87721319e79527850d9f95aee1", rol: "redes", solo: "gerontologia" },
-  fernanda: { hash: "eede819f9f5ca767055577402855256d7b0da1c51b0c850eeeaa051f766962c1", rol: "contact" },
+  fernanda: { hash: "eede819f9f5ca767055577402855256d7b0da1c51b0c850eeeaa051f766962c1", rol: "contact", redesEn: "equilibrio" },
   fabian:  { hash: "1901878a89cb346172aa6db75b8b4abd3efac26626a5a13bb21d72899bd14649", rol: "admin" },
   irvin:   { hash: "9d0c7b1d8c0a50e832f5b33c3f3200c73cd53dab9fabc4e779d604ed5932474b", rol: "admin" }
 };
@@ -35,10 +35,11 @@ function sha256(t) {
     .map(function (b) { return ("0" + (b & 255).toString(16)).slice(-2); }).join("");
 }
 
-function puede(rol, who) {
+function puede(rol, who, u, interfaz) {
   if (rol === "admin") return true;
   if (rol === "redes") return who === "andrea";
-  return who !== "andrea";
+  if (who === "andrea") return !!(u && u.redesEn && u.redesEn === (interfaz || "equilibrio"));  /* p. ej. Fernanda: redes solo en Equilibrio */
+  return true;
 }
 
 function sheetNameFor(interfaz) {
@@ -71,7 +72,7 @@ function handle(d) {
       var vals = sh.getDataRange().getValues();
       var rows = [];
       for (var i = 1; i < vals.length; i++) {
-        if (dels.indexOf(String(vals[i][0])) !== -1 && puede(rol, String(vals[i][2]))) rows.push(i + 1);
+        if (dels.indexOf(String(vals[i][0])) !== -1 && puede(rol, String(vals[i][2]), u, d.interfaz)) rows.push(i + 1);
       }
       rows.reverse().forEach(function (r) { sh.deleteRow(r); });
     }
@@ -83,7 +84,7 @@ function handle(d) {
       var ids = {};
       for (var j = 1; j < vals2.length; j++) ids[String(vals2[j][0])] = true;
       adds.forEach(function (ev) {
-        if (!ev || !ev.id || ids[String(ev.id)] || !puede(rol, String(ev.who || ""))) return;
+        if (!ev || !ev.id || ids[String(ev.id)] || !puede(rol, String(ev.who || ""), u, d.interfaz)) return;
         sh.appendRow([
           String(ev.id), Number(ev.ts), String(ev.who || ""), String(ev.tipo || ""),
           ev.cuenta ? String(ev.cuenta) : "", ev.red ? String(ev.red) : "",
@@ -98,7 +99,7 @@ function handle(d) {
     var vals3 = sh.getDataRange().getValues();
     for (var k = 1; k < vals3.length; k++) {
       var r = vals3[k];
-      if (!r[0] || !puede(rol, String(r[2]))) continue;
+      if (!r[0] || !puede(rol, String(r[2]), u, d.interfaz)) continue;
       out.push({
         id: String(r[0]), ts: Number(r[1]), who: String(r[2]), tipo: String(r[3]),
         cuenta: r[4] ? String(r[4]) : "", red: r[5] ? String(r[5]) : "",

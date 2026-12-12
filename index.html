@@ -1537,7 +1537,7 @@
 /* usuarios: la contraseña se guarda solo como huella SHA-256; Apps Script vuelve a validarla */
 const USUARIOS = {
   valeria:  { rol: "redes",   nombre: "Valeria", solo: "gerontologia", hash: "2a1508a30cb76771f81cacaf95aa0057d8408b87721319e79527850d9f95aee1" },
-  fernanda: { rol: "contact", nombre: "Fernanda",       hash: "eede819f9f5ca767055577402855256d7b0da1c51b0c850eeeaa051f766962c1" },
+  fernanda: { rol: "contact", nombre: "Fernanda", redesEn: "equilibrio", hash: "eede819f9f5ca767055577402855256d7b0da1c51b0c850eeeaa051f766962c1" },
   fabian:  { rol: "admin",   nombre: "Fabian",         hash: "1901878a89cb346172aa6db75b8b4abd3efac26626a5a13bb21d72899bd14649" },
   irvin:   { rol: "admin",   nombre: "Irvin",          hash: "9d0c7b1d8c0a50e832f5b33c3f3200c73cd53dab9fabc4e779d604ed5932474b" },
 };
@@ -1571,7 +1571,10 @@ const ROL = SESION.rol;
 const SOLO = USUARIOS[SESION.user].solo || "";
 if (SOLO) localStorage.setItem("responding_eth_interfaz", SOLO);
 /* redes (Valeria) solo ve lo que registra en Registro; contact solo lo de Contact; admin todo */
-const puede = ev => ROL === "admin" || (ROL === "redes" ? ev.who === "andrea" : ev.who !== "andrea");
+/* redesEn: además puede registrar y ver redes (Registro) en esa interfaz (Fernanda: redes de Equilibrio Total) */
+const REDES_EN = USUARIOS[SESION.user].redesEn || "";
+const REDES_AQUI = !!REDES_EN && (localStorage.getItem("responding_eth_interfaz") || "equilibrio") === REDES_EN;
+const puede = ev => ROL === "admin" || (ROL === "redes" ? ev.who === "andrea" : (ev.who !== "andrea" || REDES_AQUI));
 "use strict";
 
 /* ================= Interfaz (workspace) ================= */
@@ -2149,7 +2152,7 @@ document.getElementById("userTxt").textContent = SESION.nombre;
 document.getElementById("greet").textContent = "Hola, " + SESION.nombre + " 👋";
 document.getElementById("logoutBtn").onclick = () => { localStorage.removeItem("responding_eth_sesion"); location.reload(); };
 {
-  const ocultar = ROL === "redes" ? "contact" : ROL === "contact" ? "registro" : "";
+  const ocultar = ROL === "redes" ? "contact" : (ROL === "contact" && !REDES_AQUI) ? "registro" : "";
   if (ocultar) {
     document.querySelector('nav.tabs button[data-tab="' + ocultar + '"]').style.display = "none";
     document.getElementById("tab-" + ocultar).style.display = "none";
