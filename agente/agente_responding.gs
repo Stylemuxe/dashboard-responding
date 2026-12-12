@@ -22,7 +22,7 @@ var AGENTES = [
     nombre: "Equilibrio Total Edomex",
     pageId: "110427318472531",                 // facebook.com/EquilibrioTotalEdomex
     igId: "17841469646975606",                 // @equilibriototaledomex
-    whatsapp: "https://wa.me/message/67GFVBH2W5W2P1",
+    whatsapp: "https://wa.link/equilibriototal",
     servicios: "fisioterapia, quiropráctica y acupuntura",
     redes: { facebook: true, instagram: true },
     activo: true
@@ -330,7 +330,7 @@ function pedido_(item) {
 function instrucciones_(a) {
   var m = MANUAL;
   var wa = a.whatsapp;
-  var fix = function (s) { return String(s || "").replace(/https:\/\/wa\.me\/[0-9A-Za-z\/]+/g, wa); };
+  var fix = function (s) { return String(s || "").replace(/https?:\/\/(wa\.me|wa\.link)\/[0-9A-Za-z\/]+/g, wa); };
   var cats = m.categories.map(function (c) {
     var ej = c.versions.slice(0, 3).map(function (v) { return "  - " + fix(v.message) + " " + fix(v.cta); }).join("\n");
     return "### " + c.title + "\nCuándo: " + c.when + "\n" +
@@ -382,7 +382,7 @@ function instrucciones_(a) {
 function limpiarRespuesta_(a, txt) {
   var t = String(txt).trim();
   t = t.replace(/https?:\/\/(maps\.app\.goo\.gl|goo\.gl\/maps|www\.google\.[a-z.]+\/maps)\S*/gi, a.whatsapp);
-  t = t.replace(/https:\/\/wa\.me\/[0-9A-Za-z\/]+/g, a.whatsapp);
+  t = t.replace(/https?:\/\/(wa\.me|wa\.link|api\.whatsapp\.com)\/[0-9A-Za-z\/?=&_.-]+/g, a.whatsapp);
   if (/\$\s?\d|\d+\s?(pesos|mxn)\b/i.test(t)) {
     t = "¡Hola! 😊 Los costos y promociones te los compartimos por WhatsApp, así te damos la información exacta para tu caso 💚 Escríbenos aquí 👉 " + a.whatsapp;
   }

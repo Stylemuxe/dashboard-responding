@@ -3,7 +3,7 @@
 Contesta solo, cada 5 minutos, los **comentarios y mensajes de Facebook e Instagram** de
 **Equilibrio Total Edomex** (@equilibriototaledomex). Usa Claude y el Manual de Responding del dashboard.
 
-- Todo lo dirige al WhatsApp **https://wa.me/message/67GFVBH2W5W2P1**.
+- Todo lo dirige al WhatsApp **https://wa.link/equilibriototal**.
 - Nunca da precios ni direcciones exactas. Si la respuesta trae un precio o un mapa, el script
   la cambia antes de publicarla.
 - Las quejas las contesta con empatía, sin discutir y sin ofrecer descuentos.
