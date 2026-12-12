@@ -1,0 +1,69 @@
+# Agente de Responding · Equilibrio Total Edomex
+
+Contesta solo, cada 5 minutos, los **comentarios y mensajes de Facebook e Instagram** de
+**Equilibrio Total Edomex** (@equilibriototaledomex). Usa Claude y el Manual de Responding del dashboard.
+
+- Todo lo dirige al WhatsApp **https://wa.me/message/67GFVBH2W5W2P1**.
+- Nunca da precios ni direcciones exactas. Si la respuesta trae un precio o un mapa, el script
+  la cambia antes de publicarla.
+- Las quejas las contesta con empatía, sin discutir y sin ofrecer descuentos.
+- Ignora el spam y lo que ya contestó alguien del equipo.
+- Solo atiende lo que llegue **después** de activarlo; no contesta el atraso viejo.
+- Cada respuesta queda en el Sheet de Responding: en `registros` sale en el dashboard
+  con la etiqueta **🤖 Agente**, y en `agente_log` se ve qué llegó y qué contestó.
+
+## Instalación (una sola vez, ~10 min)
+
+### 1. Llave de Claude
+1. Entra a **platform.claude.com** (la Claude Console; es una cuenta aparte de tu plan de Claude).
+2. **Billing**: carga saldo, por ejemplo 10 USD. Se cobra solo lo que se usa.
+3. **API Keys → Create Key**: cópiala. No la mandes por chat ni la pegues en el código.
+
+### 2. Pegar el agente en el Apps Script del Sheet de Responding
+1. Abre el **Sheet de Responding**, el mismo que usa el dashboard: **Extensiones → Apps Script**.
+2. Junto a "Archivos", da clic en **＋ → Secuencia de comandos** y nómbralo `agente_responding`.
+3. Borra lo que traiga y pega **todo** el contenido de `agente/agente_responding.gs`. Guarda (💾).
+   No toques `apps_script.gs` ni la implementación web: el agente va aparte.
+
+### 3. Guardar las llaves (privadas)
+En Apps Script, ve a **⚙️ Configuración del proyecto → Propiedades del script → Agregar propiedad**:
+
+| Propiedad | Valor |
+|---|---|
+| `META_TOKEN` | El token largo de Meta de la app **"Claude Fabian"** (es `TOKEN_LAURA` en `ETH_Dashboard\actualizar_meta.py`) |
+| `ANTHROPIC_API_KEY` | La llave del paso 1 |
+| `CLAUDE_MODELO` | *(opcional)* `claude-opus-5-5` (default, el más inteligente) o `claude-haiku-5-5` (económico) |
+
+### 4. Probar (no publica nada)
+1. Arriba, en el selector de funciones, elige **`probar`** y presiona **▶ Ejecutar**.
+2. La primera vez pide permisos: revisar la cuenta → **Configuración avanzada → Ir a … → Permitir**.
+3. En el **Registro de ejecución** deben salir ✅ Página, ✅ Instagram y ✅ Claude contestó.
+4. Abre la pestaña **`agente_log`** del Sheet. Las filas con `estado = simulacion` muestran
+   qué **habría** contestado a lo de los últimos 3 días. Léelas: si algo no te gusta, avísame y ajusto las reglas.
+
+### 5. Activar
+Elige la función **`activar`** → **▶ Ejecutar**. Desde ese momento revisa cada 5 minutos y publica.
+Para apagarlo: función **`detener`** → ▶.
+
+### 6. Mensajes de Instagram (revisar una vez)
+Para que el agente vea los DMs de Instagram, en la app de Instagram de @equilibriototaledomex ve a
+**Configuración → Mensajes y respuestas a historias → Herramientas conectadas → Permitir acceso a los mensajes** (activado).
+Hoy la API no ve ninguna conversación de Instagram, así que es probable que este interruptor esté apagado.
+
+## Costos aproximados
+Cada respuesta lleva el manual (~5 mil tokens, guardado en caché) más el comentario.
+- **Opus 5.5**: ~0.5 a 3.5 centavos de dólar por respuesta.
+- **Haiku 5.5**: ~0.1 centavos de dólar por respuesta.
+Si se acaba el saldo, el agente se detiene y llega un correo de aviso, uno al día como máximo.
+
+## Si algo falla
+- Llega un correo "⚠️ Agente de Responding … con error" y la pestaña `agente_log` dice el motivo.
+- **Token de Meta**: el acceso a datos de la app "Claude Fabian" vence el **24-ene-2027**. Antes de esa
+  fecha hay que renovarlo y actualizar `META_TOKEN`.
+- Si cambias el Manual en el dashboard, corre `python agente/construir.py` y vuelve a pegar el `.gs`.
+
+## Agregar otra cuenta
+En `agente_responding.gs`, copia el bloque de la cuenta dentro de `AGENTES`. Cambia `id` (el mismo del
+dashboard), `nombre`, `pageId`, `igId`, `whatsapp` y `servicios`, y pon `activo: true`.
+Ojo: el número de `facebook.com/profile.php?id=…` **no** es el ID de página; pídele a Claude que lo busque.
+Luego vuelve a correr `activar`.

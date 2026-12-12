@@ -2643,7 +2643,9 @@ function renderHist() {
       desc = `<b>+${ev.cantidad}</b> negativo(s): ${NEG_LBL[ev.tipo.slice(4)] || "otro"} · ${cuentaNombre(ev.cuenta)} · ${redNombre(ev.red)}`;
       if (ev.texto) desc += `<div class="h-quote">"${ev.texto.replace(/</g, "&lt;")}"</div>`;
     } else {
-      badge = '<span class="h-badge" style="background:var(--s1)">Andrea</span>';
+      badge = ev.who === "agente"
+        ? '<span class="h-badge" style="background:var(--s3)">🤖 Agente</span>'
+        : '<span class="h-badge" style="background:var(--s1)">Andrea</span>';
       const tl = ev.tipo === "mensaje" ? "mensaje(s)" : ev.tipo === "resena" ? "reseña(s)" : "comentario(s)";
       desc = `<b>+${ev.cantidad}</b> ${tl} · ${cuentaNombre(ev.cuenta)} · ${redNombre(ev.red)}`;
     }
@@ -2680,7 +2682,7 @@ document.getElementById("expCsv").onclick = () => {
   for (const ev of state.events.filter(e => e.who !== "servicios").sort((a, b) => a.ts - b.ts)) {
     const d = new Date(ev.ts);
     csv += [dayKey(ev.ts), pad(d.getHours()) + ":" + pad(d.getMinutes()),
-      ev.who === "contact" ? "Contact" : "Andrea",
+      ev.who === "contact" ? "Contact" : ev.who === "agente" ? "Agente" : "Andrea",
       '"' + (ev.cuenta ? cuentaNombre(ev.cuenta) : "") + '"',
       ev.red ? redNombre(ev.red) : "",
       esNeg(ev.tipo) ? '"negativo: ' + (NEG_LBL[ev.tipo.slice(4)] || "otro") + '"' : (ev.tipo === "resena" ? "reseña" : ev.tipo),
