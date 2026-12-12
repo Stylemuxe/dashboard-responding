@@ -3138,32 +3138,8 @@ manShowBrand();
     const r = c.getBoundingClientRect();
     c.style.setProperty("--mx", (e.clientX - r.left) + "px"); c.style.setProperty("--my", (e.clientY - r.top) + "px");
   });
-  // números que cuentan hacia arriba
-  const busy = new WeakSet();
-  const count = el => {
-    if (busy.has(el) || reduce) return;
-    const txt = el.textContent.trim(); if (!/^\d[\d,]*$/.test(txt)) return;
-    const to = +txt.replace(/,/g, ""), from = +(el.dataset.prev || 0); el.dataset.prev = to;
-    if (to === from) return;
-    busy.add(el); const t0 = performance.now(), dur = 900;
-    const step = now => {
-      const p = Math.min(1, (now - t0) / dur), v = Math.round(from + (to - from) * (1 - Math.pow(1 - p, 3)));
-      el.textContent = v.toLocaleString("es-MX");
-      if (p < 1) requestAnimationFrame(step); else { el.textContent = txt; setTimeout(() => busy.delete(el), 0); }
-    };
-    requestAnimationFrame(step);
-  };
-  const nums = () => document.querySelectorAll("#heroCount, .t-val, .hero .split b");
-  const mo = new MutationObserver(muts => {
-    const seen = new Set();
-    muts.forEach(m => { const el = (m.target.nodeType === 3 ? m.target.parentElement : m.target); if (el && el.matches && el.matches("#heroCount, .t-val, .hero .split b")) seen.add(el); });
-    seen.forEach(count);
-  });
-  nums().forEach(el => { mo.observe(el, { childList: true, characterData: true, subtree: true }); count(el); });
-  // al cambiar de pestaña, los números vuelven a contar desde 0
-  document.querySelectorAll("nav.tabs button").forEach(b => b.addEventListener("click", () => {
-    nums().forEach(el => { el.dataset.prev = 0; count(el); }); addShine();
-  }));
+  // (los números ya los anima la página con su propio contador; aquí solo se refresca el brillo)
+  document.querySelectorAll("nav.tabs button").forEach(b => b.addEventListener("click", addShine));
 })();
 </script>
 
