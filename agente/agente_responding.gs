@@ -251,7 +251,13 @@ function atender_(b, item) {
   }
   b.ctx.respondidas++;
   if (dec.accion !== "responder" || !dec.respuesta) {
-    log_(b.a, item, dec, b.ctx.simulacion ? "simulacion_ignorar" : "ignorado");
+    var est = b.ctx.simulacion ? "simulacion_ignorar" : "ignorado";
+    /* insultos, groserías y spam que no se contestan: se ocultan (no se borran) */
+    if (!b.ctx.simulacion && OCULTAR_QUEJAS && item.tipo === "comentario" && (dec.categoria === "spam" || dec.negativo || dec.categoria === "queja")) {
+      try { ocultarComentario_(item.red, item.itemId, b.tok); est = "ignorado_y_oculto"; }
+      catch (e) { est = "ignorado (no se pudo ocultar: " + e.message + ")"; }
+    }
+    log_(b.a, item, dec, est);
     b.hechos[item.itemId] = true;
     return;
   }
@@ -447,7 +453,8 @@ function metaFetch_(url) {
       out = { error: { message: String(e.message || e), is_transient: true } };
     }
     if (!out.error) return out;
-    var pasajero = out.error.is_transient || [1, 2, 4, 17, 32, 341, 613].indexOf(Number(out.error.code)) !== -1;
+    var pasajero = out.error.is_transient || [1, 2, 4, 17, 32, 341, 613].indexOf(Number(out.error.code)) !== -1 ||
+                   /timeout|timed out|unknown error|temporarily unavailable|try again/i.test(String(out.error.message));
     if (!pasajero || i >= esperas.length) {
       var err = new Error("Meta: " + out.error.message);
       err.pasajero = pasajero;
@@ -534,6 +541,7 @@ function registrarEnDashboard_(a, item, dec) {
 
 /** Si algo falla (token vencido, sin saldo en Claude…), avisa por correo una vez al día. */
 function avisarError_(a, err) {
+  if (!err.pasajero && /timeout|timed out|unknown error|temporarily unavailable|try again|Address unavailable|DNS error/i.test(String(err.message))) err.pasajero = true;
   log_(a, { red: "", tipo: "", itemId: "", texto: "" }, null, (err.pasajero ? "error_pasajero: " : "error: ") + err.message);
   if (err.pasajero) return;   /* falla momentánea de Meta: se reintenta en la siguiente vuelta, sin correo */
   var p = PropertiesService.getScriptProperties();
