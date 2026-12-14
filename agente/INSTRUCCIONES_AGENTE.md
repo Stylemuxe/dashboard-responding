@@ -67,3 +67,18 @@ En `agente_responding.gs`, copia el bloque de la cuenta dentro de `AGENTES`. Cam
 dashboard), `nombre`, `pageId`, `igId`, `whatsapp` y `servicios`, y pon `activo: true`.
 Ojo: el número de `facebook.com/profile.php?id=…` **no** es el ID de página; pídele a Claude que lo busque.
 Luego vuelve a correr `activar`.
+
+## Memoria y aprendizaje
+
+- La pestaña `agente_aprendizaje` del Sheet es la memoria del agente: filas de tipo `regla` (obligatorias) o `ejemplo` (respuestas ideales). Pon `NO` en la columna `activo` para apagar una sin borrarla.
+- Aprende solo de dos fuentes: las respuestas que el equipo escribe a mano en los comentarios, y las correcciones que se escriben en la columna `correccion` de `agente_log`. Si la corrección empieza con `regla:`, se guarda como regla.
+
+## Comentarios atrasados
+
+- `ponerAlCorriente()` junta los comentarios sin respuesta de los últimos 365 días (propiedad `ATRASO_DIAS`) y contesta 20 cada 5 minutos, del más nuevo al más viejo. Avance en la pestaña `agente_cola`. Se apaga sola al terminar y manda un correo. Para pararla: `detenerAtrasados()`.
+- Si el comentario tiene más de 7 días, la respuesta empieza con una disculpa por la demora.
+
+## Quejas
+
+- Las quejas en comentarios públicos se contestan y luego se ocultan (no se borran; se pueden volver a mostrar). Se apaga con `OCULTAR_QUEJAS = false`.
+- Las fallas pasajeras de Meta se reintentan solas y no mandan correo.

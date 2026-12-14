@@ -40,6 +40,11 @@ var MAX_SEGUNDOS_POR_VUELTA = 270;       // Apps Script corta a los 6 min
 var PUBLICACIONES_A_REVISAR = 15;        // últimas publicaciones / anuncios donde busca comentarios
 var VENTANA_MENSAJES_HORAS = 23;         // Meta solo deja contestar mensajes de las últimas 24 h
 var MODELO_DEFAULT = "claude-opus-5-5";
+var HOJA_APRENDIZAJE = "agente_aprendizaje"; // memoria: reglas y ejemplos que el agente aprende
+var HOJA_COLA = "agente_cola";           // comentarios atrasados por contestar (ponerAlCorriente)
+var MAX_EJEMPLOS = 45;                   // cuántos ejemplos aprendidos le enseña en cada respuesta
+var DIAS_DISCULPA = 7;
+var OCULTAR_QUEJAS = true;               // las quejas se contestan y luego se OCULTAN (no se borran)                   // si el comentario tiene más días, se disculpa por la demora
 
 /* ============================================================
  * 3) INSTALAR / PROBAR / DETENER  (se corren desde el menú ▶ de Apps Script)
@@ -100,6 +105,7 @@ function revisarTodo_(simulacion) {
   var ctx = { simulacion: !!simulacion, t0: t0, respondidas: 0 };
   try {
     var p = PropertiesService.getScriptProperties();
+    if (!simulacion) { try { aprenderDeCorrecciones_(); } catch (e) { Logger.log("correcciones: " + e.message); } }
     AGENTES.filter(function (a) { return a.activo; }).forEach(function (a) {
       try {
         var tok = tokenDePagina_(a);
@@ -131,7 +137,7 @@ function hayTiempo_(ctx) {
 /* ---------- Comentarios de Facebook (publicaciones y anuncios) ---------- */
 function comentariosFacebook_(b) {
   var campos = "id,message,created_time,comments.limit(50).order(reverse_chronological)" +
-               "{id,message,created_time,from,attachment,comments.limit(25){from}}";
+               "{id,message,created_time,from,attachment,comments.limit(25){from,message}}";
   var posts = [];
   ["feed", "ads_posts"].forEach(function (edge) {
     try {
@@ -147,12 +153,15 @@ function comentariosFacebook_(b) {
       if (b.hechos[c.id]) return;
       if (c.from && c.from.id === b.a.pageId) return;                       // es de la página
       if (Date.parse(c.created_time) < b.inicio) return;                    // anterior a la activación
-      var yaContesto = ((c.comments && c.comments.data) || []).some(function (r) { return r.from && r.from.id === b.a.pageId; });
-      if (yaContesto) { marcar_(b, c.id); return; }                         // alguien del equipo ya contestó
+      var delEquipo = ((c.comments && c.comments.data) || []).filter(function (r) { return r.from && r.from.id === b.a.pageId; })[0];
+      if (delEquipo) {                                                      // alguien del equipo ya contestó: aprende de su respuesta
+        if (!b.ctx.simulacion) aprenderDelEquipo_(b.a, "facebook", c.id, c.message, delEquipo.message);
+        marcar_(b, c.id); return;
+      }
       var texto = c.message || (c.attachment ? "[comentó con una imagen o sticker]" : "");
       if (!texto) return;
       atender_(b, {
-        red: "facebook", tipo: "comentario", itemId: c.id,
+        red: "facebook", tipo: "comentario", itemId: c.id, fecha: c.created_time,
         autor: c.from ? c.from.name : "", texto: texto,
         contexto: post.message ? "Publicación: " + post.message.slice(0, 400) : "",
         publicar: function (respuesta) {
@@ -166,7 +175,7 @@ function comentariosFacebook_(b) {
 /* ---------- Comentarios de Instagram ---------- */
 function comentariosInstagram_(b) {
   var ig = graphGet_(b.a.igId, { fields: "username" }, b.tok);
-  var campos = "id,caption,timestamp,comments.limit(50){id,text,username,timestamp,replies{username}}";
+  var campos = "id,caption,timestamp,comments.limit(50){id,text,username,timestamp,replies{username,text}}";
   var r = graphGet_(b.a.igId + "/media", { fields: campos, limit: PUBLICACIONES_A_REVISAR }, b.tok);
   (r.data || []).forEach(function (m) {
     ((m.comments && m.comments.data) || []).forEach(function (c) {
@@ -174,11 +183,14 @@ function comentariosInstagram_(b) {
       if (b.hechos[c.id]) return;
       if (c.username === ig.username) return;
       if (Date.parse(c.timestamp) < b.inicio) return;
-      var yaContesto = ((c.replies && c.replies.data) || []).some(function (x) { return x.username === ig.username; });
-      if (yaContesto) { marcar_(b, c.id); return; }
+      var delEquipo = ((c.replies && c.replies.data) || []).filter(function (x) { return x.username === ig.username; })[0];
+      if (delEquipo) {
+        if (!b.ctx.simulacion) aprenderDelEquipo_(b.a, "instagram", c.id, c.text, delEquipo.text);
+        marcar_(b, c.id); return;
+      }
       if (!c.text) return;
       atender_(b, {
-        red: "instagram", tipo: "comentario", itemId: c.id,
+        red: "instagram", tipo: "comentario", itemId: c.id, fecha: c.timestamp,
         autor: "@" + c.username, texto: c.text,
         contexto: m.caption ? "Publicación: " + m.caption.slice(0, 400) : "",
         publicar: function (respuesta) {
@@ -213,7 +225,7 @@ function mensajes_(b, plataforma) {
       return quien + ": " + txt;
     }).join("\n");
     atender_(b, {
-      red: red, tipo: "mensaje", itemId: ultimo.id,
+      red: red, tipo: "mensaje", itemId: ultimo.id, fecha: ultimo.created_time,
       autor: ultimo.from.name || ultimo.from.username || "",
       texto: ultimo.message || "[envió un archivo o imagen]",
       contexto: "Conversación hasta ahora (lo último es lo que hay que contestar):\n" + historial,
@@ -255,7 +267,13 @@ function atender_(b, item) {
     return;
   }
   b.hechos[item.itemId] = true;
-  log_(b.a, item, dec, "publicado");
+  var estado = "publicado";
+  /* quejas en comentarios públicos: ya contestadas, se ocultan (la persona y sus amigos la siguen viendo; se puede deshacer) */
+  if (OCULTAR_QUEJAS && item.tipo === "comentario" && (dec.negativo || dec.categoria === "queja")) {
+    try { ocultarComentario_(item.red, item.itemId, b.tok); estado = "publicado_y_oculto"; }
+    catch (e) { estado = "publicado (no se pudo ocultar: " + e.message + ")"; }
+  }
+  log_(b.a, item, dec, estado);
   registrarEnDashboard_(b.a, item, dec);
 }
 
@@ -272,7 +290,7 @@ var ESQUEMA_DECISION = {
   type: "object",
   properties: {
     accion: { type: "string", enum: ["responder", "ignorar"] },
-    categoria: { type: "string", enum: ["ubicacion", "informacion", "queja", "positivo", "padecimiento", "horario", "otro", "spam"] },
+    categoria: { type: "string", enum: ["ubicacion", "informacion", "costo", "queja", "positivo", "padecimiento", "horario", "credenciales", "otro", "spam"] },
     negativo: { type: "boolean" },
     motivo_negativo: { type: "string", enum: ["mala", "costos", "otro", "ninguno"] },
     respuesta: { type: "string" }
@@ -287,7 +305,10 @@ function llamarClaude_(a, item) {
   var body = {
     model: modelo,
     max_tokens: 4000,
-    system: [{ type: "text", text: instrucciones_(a), cache_control: { type: "ephemeral", ttl: "1h" } }],
+    system: [
+      { type: "text", text: instrucciones_(a), cache_control: { type: "ephemeral", ttl: "1h" } },
+      { type: "text", text: textoAprendizaje_(a), cache_control: { type: "ephemeral", ttl: "1h" } }
+    ],
     messages: [{ role: "user", content: pedido_(item) }],
     output_config: { effort: "low", format: { type: "json_schema", schema: ESQUEMA_DECISION } }
   };
@@ -319,7 +340,9 @@ function llamarClaude_(a, item) {
 function pedido_(item) {
   var donde = item.red === "instagram" ? "Instagram" : "Facebook";
   var que = item.tipo === "mensaje" ? "un MENSAJE DIRECTO (privado)" : "un COMENTARIO PÚBLICO";
-  return "Llegó " + que + " en " + donde + ".\n" +
+  var dias = item.fecha ? Math.floor((Date.now() - Date.parse(item.fecha)) / 86400000) : 0;
+  var cuando = dias >= DIAS_DISCULPA ? "Se escribió hace " + dias + " días: lo estamos contestando tarde.\n" : "";
+  return "Llegó " + que + " en " + donde + ".\n" + cuando +
     (item.contexto ? "<contexto>\n" + item.contexto + "\n</contexto>\n" : "") +
     "<autor>" + (item.autor || "") + "</autor>\n" +
     "<texto_recibido>\n" + item.texto + "\n</texto_recibido>\n" +
@@ -360,7 +383,9 @@ function instrucciones_(a) {
     "9. Si alguien describe una emergencia (dolor muy fuerte de pecho, accidente, no puede moverse), recomienda acudir de inmediato a urgencias o llamar al 911.",
     "10. Si preguntan si eres un bot o una persona, contesta con honestidad que eres el asistente automático de Equilibrio Total y que por WhatsApp los atiende el equipo.",
     "11. Varía la redacción: no repitas la misma frase de una respuesta a otra (Facebook castiga las respuestas idénticas).",
-    "12. En MENSAJES DIRECTOS sigue el hilo de la conversación: contesta lo que preguntaron y, si ya les diste el enlace, no lo repitas en cada mensaje salvo que vuelvan a mostrar interés.",
+    "12. Si el pedido dice que lo estamos contestando tarde, empieza con una disculpa breve y cálida por la demora (una frase) y luego contesta normal.",
+    "13. Más abajo viene tu MEMORIA: reglas y ejemplos reales que el equipo aprobó o corrigió. Tienen prioridad sobre los ejemplos del manual (pero nunca sobre las reglas 1 a 10). Imita su tono, su forma de preguntar y los datos que dan.",
+    "14. En MENSAJES DIRECTOS sigue el hilo de la conversación: contesta lo que preguntaron y, si ya les diste el enlace, no lo repitas en cada mensaje salvo que vuelvan a mostrar interés.",
     "",
     "## Cuándo ignorar (accion = \"ignorar\", respuesta vacía)",
     "- Spam, publicidad de terceros, enlaces sospechosos, groserías sin contexto, o comentarios que solo etiquetan a otra persona sin decir nada más.",
@@ -408,10 +433,42 @@ function graphGet_(path, params, token) {
   params = params || {};
   params.access_token = token;
   var q = Object.keys(params).map(function (k) { return encodeURIComponent(k) + "=" + encodeURIComponent(params[k]); }).join("&");
-  var res = UrlFetchApp.fetch(GRAPH + path + "?" + q, { muteHttpExceptions: true });
-  var out = JSON.parse(res.getContentText() || "{}");
-  if (out.error) throw new Error("Meta: " + out.error.message);
-  return out;
+  return metaFetch_(GRAPH + path + "?" + q);
+}
+
+/** GET a Meta con reintentos: los errores pasajeros de Meta ("unknown error", límites) se reintentan solos. */
+function metaFetch_(url) {
+  var esperas = [2000, 6000, 15000];
+  for (var i = 0; ; i++) {
+    var out;
+    try {
+      out = JSON.parse(UrlFetchApp.fetch(url, { muteHttpExceptions: true }).getContentText() || "{}");
+    } catch (e) {
+      out = { error: { message: String(e.message || e), is_transient: true } };
+    }
+    if (!out.error) return out;
+    var pasajero = out.error.is_transient || [1, 2, 4, 17, 32, 341, 613].indexOf(Number(out.error.code)) !== -1;
+    if (!pasajero || i >= esperas.length) {
+      var err = new Error("Meta: " + out.error.message);
+      err.pasajero = pasajero;
+      throw err;
+    }
+    Utilities.sleep(esperas[i]);
+  }
+}
+
+/** Oculta un comentario (no lo borra). Facebook: is_hidden; Instagram: hide. */
+function ocultarComentario_(red, id, tok) {
+  var campo = red === "instagram" ? "hidden" : "is_hidden";
+  try {
+    return red === "instagram" ? graphPost_(id, { hide: "true" }, tok) : graphPost_(id, { is_hidden: "true" }, tok);
+  } catch (e) {
+    /* en comentarios de anuncios Meta a veces dice "unknown error" pero sí lo oculta: se confirma leyendo el comentario */
+    Utilities.sleep(1500);
+    var r = graphGet_(id, { fields: campo }, tok);
+    if (r[campo]) return { success: true };
+    throw e;
+  }
 }
 
 function graphPost_(path, params, token) {
@@ -430,8 +487,10 @@ function hojaLog_() {
   var sh = ss.getSheetByName(HOJA_LOG);
   if (!sh) {
     sh = ss.insertSheet(HOJA_LOG);
-    sh.appendRow(["fecha", "cuenta", "red", "tipo", "item_id", "autor", "recibido", "categoria", "negativo", "respuesta", "estado", "modelo"]);
+    sh.appendRow(["fecha", "cuenta", "red", "tipo", "item_id", "autor", "recibido", "categoria", "negativo", "respuesta", "estado", "modelo", "correccion", "aprendido"]);
     sh.setFrozenRows(1);
+  } else if (sh.getRange(1, 13).getValue() !== "correccion") {
+    sh.getRange(1, 13, 1, 2).setValues([["correccion", "aprendido"]]);
   }
   return sh;
 }
@@ -475,7 +534,8 @@ function registrarEnDashboard_(a, item, dec) {
 
 /** Si algo falla (token vencido, sin saldo en Claude…), avisa por correo una vez al día. */
 function avisarError_(a, err) {
-  log_(a, { red: "", tipo: "", itemId: "", texto: "" }, null, "error: " + err.message);
+  log_(a, { red: "", tipo: "", itemId: "", texto: "" }, null, (err.pasajero ? "error_pasajero: " : "error: ") + err.message);
+  if (err.pasajero) return;   /* falla momentánea de Meta: se reintenta en la siguiente vuelta, sin correo */
   var p = PropertiesService.getScriptProperties();
   var hoy = Utilities.formatDate(new Date(), "America/Mexico_City", "yyyy-MM-dd");
   if (p.getProperty("AVISO_" + a.id) === hoy) return;
@@ -489,7 +549,286 @@ function avisarError_(a, err) {
 }
 
 /* ============================================================
- * 8) MANUAL DE RESPONDING (generado desde index.html; no editar a mano)
+ * 8) MEMORIA Y APRENDIZAJE
+ *    Pestaña "agente_aprendizaje": cada fila es una REGLA o un EJEMPLO.
+ *    - Las pueden escribir ustedes directo en el Sheet.
+ *    - Se agregan solas cuando alguien del equipo contesta a mano (origen = equipo)
+ *      o cuando escriben una corrección en la columna "correccion" de agente_log (origen = correccion).
+ *    - activo = NO la apaga sin borrarla.
+ * ============================================================ */
+var COLS_APRENDIZAJE = ["tipo", "cuenta", "categoria", "situacion", "respuesta_o_regla", "origen", "activo", "fecha", "item_id"];
+
+function hojaAprendizaje_() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sh = ss.getSheetByName(HOJA_APRENDIZAJE);
+  if (!sh) {
+    sh = ss.insertSheet(HOJA_APRENDIZAJE);
+    sh.appendRow(COLS_APRENDIZAJE);
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+
+function leerAprendizaje_() {
+  var sh = hojaAprendizaje_();
+  var n = sh.getLastRow();
+  if (n < 2) return [];
+  return sh.getRange(2, 1, n - 1, COLS_APRENDIZAJE.length).getValues().map(function (r) {
+    var o = {}; COLS_APRENDIZAJE.forEach(function (k, i) { o[k] = r[i]; }); return o;
+  });
+}
+
+/** Lo que el agente "recuerda": se arma con las reglas activas y los mejores ejemplos. */
+function textoAprendizaje_(a) {
+  var filas = leerAprendizaje_().filter(function (f) {
+    return String(f.activo).toUpperCase() !== "NO" && (!f.cuenta || f.cuenta === "todas" || f.cuenta === a.id);
+  });
+  var reglas = filas.filter(function (f) { return String(f.tipo).toLowerCase() === "regla"; });
+  var ejemplos = filas.filter(function (f) { return String(f.tipo).toLowerCase() === "ejemplo"; });
+  /* primero las correcciones, luego lo que eligió el equipo, luego lo aprendido solo; lo más nuevo primero */
+  var peso = { correccion: 0, manual: 1, equipo: 2 };
+  ejemplos.sort(function (x, y) {
+    var px = peso[x.origen] !== undefined ? peso[x.origen] : 3, py = peso[y.origen] !== undefined ? peso[y.origen] : 3;
+    return px - py || (new Date(y.fecha) - new Date(x.fecha));
+  });
+  /* variedad: máximo 8 por categoría */
+  var porCat = {}, elegidos = [];
+  ejemplos.forEach(function (e) {
+    var k = e.categoria || "otro";
+    porCat[k] = (porCat[k] || 0) + 1;
+    if (porCat[k] <= 8 && elegidos.length < MAX_EJEMPLOS) elegidos.push(e);
+  });
+  var fix = function (t) { return String(t || "").replace(/https?:\/\/(wa\.me|wa\.link|api\.whatsapp\.com)\/[0-9A-Za-z\/?=&_.-]+/g, a.whatsapp); };
+  var out = ["## TU MEMORIA (lo que has aprendido del equipo de Equilibrio Total)"];
+  out.push("### Reglas aprendidas (obligatorias)");
+  out.push(reglas.length ? reglas.map(function (r) { return "- " + fix(r.respuesta_o_regla); }).join("\n") : "- (todavía ninguna)");
+  out.push("", "### Ejemplos reales aprobados (así contesta el equipo; imita el estilo, no copies textual)");
+  out.push(elegidos.length ? elegidos.map(function (e) {
+    return "- [" + (e.categoria || "otro") + (e.origen === "correccion" ? ", CORREGIDO por el equipo" : "") + "] Comentario: \"" +
+      String(e.situacion).slice(0, 300) + "\"\n  Respuesta ideal: \"" + fix(e.respuesta_o_regla).slice(0, 600) + "\"";
+  }).join("\n") : "- (todavía ninguno)");
+  return out.join("\n");
+}
+
+/** Filtro de calidad: no aprende respuestas con precios, mapas o direcciones, ni muy cortas. */
+function sirveParaAprender_(txt) {
+  var t = String(txt || "");
+  if (t.length < 40 || t.length > 900) return false;
+  if (/\$\s?\d|\d+\s?(pesos|mxn)\b/i.test(t)) return false;
+  if (/maps\.|goo\.gl/i.test(t)) return false;
+  if (/\b(calle|av\.|avenida|c\.p\.|cp \d)/i.test(t)) return false;
+  return true;
+}
+
+function aprenderDelEquipo_(a, red, itemId, comentario, respuesta) {
+  if (!comentario || !sirveParaAprender_(respuesta)) return;
+  /* sus propias respuestas también salen como "de la página": esas no cuentan como del equipo */
+  if (esRespuestaDelAgente_(respuesta)) return;
+  var sh = hojaAprendizaje_();
+  var ids = sh.getLastRow() > 1 ? sh.getRange(2, 9, sh.getLastRow() - 1, 1).getValues().map(function (r) { return String(r[0]); }) : [];
+  if (ids.indexOf(String(itemId)) !== -1) return;
+  sh.appendRow(["ejemplo", a.id, "", String(comentario).slice(0, 500), String(respuesta).slice(0, 900), "equipo", "SI", new Date(), String(itemId)]);
+}
+
+function esRespuestaDelAgente_(respuesta) {
+  var sh = hojaLog_();
+  var n = sh.getLastRow();
+  if (n < 2) return false;
+  var desde = Math.max(2, n - 3000);
+  var r = String(respuesta).trim().slice(0, 80);
+  return sh.getRange(desde, 10, n - desde + 1, 1).getValues().some(function (x) { return String(x[0]).trim().slice(0, 80) === r; });
+}
+
+/** Lee las correcciones que el equipo escribió en agente_log (columna "correccion") y las vuelve ejemplos. */
+function aprenderDeCorrecciones_() {
+  var sh = hojaLog_();
+  var n = sh.getLastRow();
+  if (n < 2) return 0;
+  var vals = sh.getRange(2, 1, n - 1, 14).getValues();
+  var nuevas = 0, ap = hojaAprendizaje_();
+  vals.forEach(function (r, i) {
+    var correccion = String(r[12] || "").trim(), aprendido = String(r[13] || "").trim();
+    if (!correccion || aprendido) return;
+    var esRegla = /^regla:/i.test(correccion);
+    ap.appendRow([esRegla ? "regla" : "ejemplo", r[1] || "", r[7] || "", String(r[6] || "").slice(0, 500),
+      esRegla ? correccion.replace(/^regla:\s*/i, "") : correccion, "correccion", "SI", new Date(), String(r[4] || "")]);
+    sh.getRange(i + 2, 14).setValue("SI " + Utilities.formatDate(new Date(), "America/Mexico_City", "dd/MM HH:mm"));
+    nuevas++;
+  });
+  return nuevas;
+}
+
+/* ============================================================
+ * 9) PONERSE AL CORRIENTE (comentarios atrasados)
+ *    ponerAlCorriente()  → arma la lista y contesta 20 cada 5 minutos, del más nuevo al más viejo.
+ *    Se apaga sola al terminar. Para pararla antes: detenerAtrasados().
+ * ============================================================ */
+var DIAS_ATRASO_DEFAULT = 365;
+
+function ponerAlCorriente() {
+  detenerAtrasados();
+  var p = PropertiesService.getScriptProperties();
+  if (!p.getProperty("ATRASO_DIAS")) p.setProperty("ATRASO_DIAS", String(DIAS_ATRASO_DEFAULT));
+  p.deleteProperty("COLA_ESTADO");
+  var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(HOJA_COLA);
+  if (sh) SpreadsheetApp.getActiveSpreadsheet().deleteSheet(sh);
+  ScriptApp.newTrigger("atrasados").timeBased().everyMinutes(5).create();
+  Logger.log("✅ Poniéndose al corriente: arma la lista y contesta 20 cada 5 minutos. Avance en la pestaña " + HOJA_COLA + ".");
+  atrasados();
+}
+
+function detenerAtrasados() {
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === "atrasados") ScriptApp.deleteTrigger(t);
+  });
+}
+
+function hojaCola_() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sh = ss.getSheetByName(HOJA_COLA);
+  if (!sh) {
+    sh = ss.insertSheet(HOJA_COLA);
+    sh.appendRow(["cuenta", "red", "item_id", "fecha", "texto", "contexto", "estado"]);
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+
+function atrasados() {
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(5000)) return;
+  var t0 = Date.now();
+  try {
+    var p = PropertiesService.getScriptProperties();
+    var estado = JSON.parse(p.getProperty("COLA_ESTADO") || "{}");
+    if (!estado.lista) {
+      armarCola_(estado, t0);                       // puede tardar varias vueltas; guarda por dónde va
+      p.setProperty("COLA_ESTADO", JSON.stringify(estado));
+      if (!estado.lista) return;
+    }
+    contestarCola_(t0);
+  } catch (err) {
+    avisarError_(AGENTES[0], err);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** Recorre TODAS las publicaciones (y anuncios) y junta los comentarios sin respuesta. Reanudable. */
+function armarCola_(estado, t0) {
+  var dias = Number(PropertiesService.getScriptProperties().getProperty("ATRASO_DIAS") || DIAS_ATRASO_DEFAULT);
+  var limite = Date.now() - dias * 86400000;
+  var cola = hojaCola_();
+  var agentes = AGENTES.filter(function (a) { return a.activo; });
+  estado.i = estado.i || 0;
+  while (estado.i < agentes.length) {
+    var a = agentes[estado.i], tok = tokenDePagina_(a), hechos = idsProcesados_(a.id);
+    var pasos = [];
+    if (a.redes.facebook) pasos.push("feed", "ads_posts");
+    if (a.redes.instagram && a.igId) pasos.push("ig");
+    estado.paso = estado.paso || 0;
+    while (estado.paso < pasos.length) {
+      var paso = pasos[estado.paso];
+      var filas = [];
+      var url = estado.url || null;
+      do {
+        var r;
+        if (paso === "ig") {
+          var igu = graphGet_(a.igId, { fields: "username" }, tok).username;
+          r = url ? fetchUrl_(url, tok) : graphGet_(a.igId + "/media", { fields: "id,caption,comments.limit(100){id,text,username,timestamp,replies{username}}", limit: 50 }, tok);
+          (r.data || []).forEach(function (m) {
+            ((m.comments && m.comments.data) || []).forEach(function (c) {
+              if (c.username === igu || hechos[c.id] || !c.text || Date.parse(c.timestamp) < limite) return;
+              if (((c.replies && c.replies.data) || []).some(function (x) { return x.username === igu; })) return;
+              filas.push([a.id, "instagram", c.id, c.timestamp, c.text.slice(0, 1000), (m.caption || "").slice(0, 300), "pendiente"]);
+            });
+          });
+        } else {
+          try {
+            r = url ? fetchUrl_(url, tok) : graphGet_(a.pageId + "/" + paso, { fields: "id,message,comments.limit(100){id,message,created_time,from,comments.limit(25){from}}", limit: 50 }, tok);
+          } catch (e) {
+            if (paso !== "ads_posts") throw e;
+            r = { data: [] };          /* ads_posts puede no estar disponible: seguimos con lo demás */
+          }
+          (r.data || []).forEach(function (post) {
+            var lista = (post.comments && post.comments.data) || [];
+            var sig = post.comments && post.comments.paging && post.comments.paging.next;
+            while (sig) { var rr = fetchUrl_(sig, tok); lista = lista.concat(rr.data || []); sig = rr.paging && rr.paging.next; }
+            lista.forEach(function (c) {
+              if ((c.from && c.from.id === a.pageId) || hechos[c.id] || !c.message || Date.parse(c.created_time) < limite) return;
+              if (((c.comments && c.comments.data) || []).some(function (x) { return x.from && x.from.id === a.pageId; })) return;
+              filas.push([a.id, "facebook", c.id, c.created_time, c.message.slice(0, 1000), (post.message || "").slice(0, 300), "pendiente"]);
+            });
+          });
+        }
+        url = r.paging && r.paging.next ? r.paging.next : null;
+        if (filas.length) { cola.getRange(cola.getLastRow() + 1, 1, filas.length, 7).setValues(filas); filas = []; }
+        if ((Date.now() - t0) / 1000 > 200) { estado.url = url; if (!url) { estado.paso++; estado.url = null; } return; }
+      } while (url);
+      estado.paso++; estado.url = null;
+    }
+    estado.i++; estado.paso = 0;
+  }
+  /* quitar repetidos y ordenar del más nuevo al más viejo */
+  var n = cola.getLastRow();
+  if (n > 2) {
+    var vals = cola.getRange(2, 1, n - 1, 7).getValues(), vistos = {}, uniq = [];
+    vals.forEach(function (r) { if (!vistos[r[2]]) { vistos[r[2]] = true; uniq.push(r); } });
+    uniq.sort(function (x, y) { return Date.parse(y[3]) - Date.parse(x[3]); });
+    cola.getRange(2, 1, n - 1, 7).clearContent();
+    cola.getRange(2, 1, uniq.length, 7).setValues(uniq);
+  }
+  estado.lista = true;
+  Logger.log("Lista armada: " + Math.max(0, cola.getLastRow() - 1) + " comentarios atrasados.");
+}
+
+function contestarCola_(t0) {
+  var cola = hojaCola_();
+  var n = cola.getLastRow();
+  var vals = n > 1 ? cola.getRange(2, 1, n - 1, 7).getValues() : [];
+  var ctx = { simulacion: false, t0: t0, respondidas: 0 };
+  var porCuenta = {};
+  var pendientes = 0;
+  for (var i = 0; i < vals.length; i++) {
+    if (vals[i][6] !== "pendiente") continue;
+    if (!hayTiempo_(ctx)) { pendientes++; continue; }
+    var r = vals[i], a = AGENTES.filter(function (x) { return x.id === r[0]; })[0];
+    if (!a) continue;
+    if (!porCuenta[a.id]) porCuenta[a.id] = { tok: tokenDePagina_(a), hechos: idsProcesados_(a.id) };
+    var pc = porCuenta[a.id];
+    if (pc.hechos[r[2]]) { cola.getRange(i + 2, 7).setValue("ya atendido"); continue; }
+    (function (r, fila) {
+      atender_({ a: a, tok: pc.tok, hechos: pc.hechos, ctx: ctx }, {
+        red: r[1], tipo: "comentario", itemId: String(r[2]), fecha: r[3], autor: "",
+        texto: String(r[4]), contexto: r[5] ? "Publicación: " + r[5] : "",
+        publicar: function (respuesta) {
+          return r[1] === "instagram" ? graphPost_(r[2] + "/replies", { message: respuesta }, pc.tok)
+                                      : graphPost_(r[2] + "/comments", { message: respuesta }, pc.tok);
+        }
+      });
+      cola.getRange(fila, 7).setValue(pc.hechos[r[2]] ? "hecho" : "pendiente");
+    })(r, i + 2);
+  }
+  var quedan = cola.getRange(2, 7, Math.max(1, cola.getLastRow() - 1), 1).getValues().filter(function (x) { return x[0] === "pendiente"; }).length;
+  if (!quedan) {
+    detenerAtrasados();
+    PropertiesService.getScriptProperties().deleteProperty("COLA_ESTADO");
+    Logger.log("✅ Al corriente: ya no quedan comentarios atrasados.");
+    try {
+      MailApp.sendEmail(Session.getEffectiveUser().getEmail(), "✅ Agente de Responding: comentarios atrasados contestados",
+        "El agente terminó de contestar los comentarios atrasados. Revisa la pestaña " + HOJA_COLA + " y " + HOJA_LOG + ".");
+    } catch (e) {}
+  }
+}
+
+/** Sigue un link de paginación de Meta (trae su propio token; se reemplaza por el de la página). */
+function fetchUrl_(url, tok) {
+  var u = String(url).replace(/([?&])access_token=[^&]*/, "$1access_token=" + encodeURIComponent(tok));
+  return metaFetch_(u);
+}
+
+/* ============================================================
+ * 10) MANUAL DE RESPONDING (generado desde index.html; no editar a mano)
  * ============================================================ */
 // <<MANUAL_INICIO>>
 var MANUAL = {
