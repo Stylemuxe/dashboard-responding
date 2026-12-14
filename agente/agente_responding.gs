@@ -37,6 +37,7 @@ var HOJA_REGISTROS = "registros";        // la misma que lee el dashboard (Equil
 var HOJA_LOG = "agente_log";             // bitácora: qué llegó y qué contestó
 var MAX_RESPUESTAS_POR_VUELTA = 20;      // tope por cada revisión (cada 5 min)
 var MAX_SEGUNDOS_POR_VUELTA = 270;       // Apps Script corta a los 6 min
+var PAGINAS_REVISION_PROFUNDA = 6;       // revisión a fondo: hasta 300 publicaciones y 300 anuncios
 var PUBLICACIONES_A_REVISAR = 15;        // últimas publicaciones / anuncios donde busca comentarios
 var VENTANA_MENSAJES_HORAS = 23;         // Meta solo deja contestar mensajes de las últimas 24 h
 var MODELO_DEFAULT = "claude-opus-5-5";
@@ -139,12 +140,30 @@ function comentariosFacebook_(b) {
   var campos = "id,message,created_time,comments.limit(50).order(reverse_chronological)" +
                "{id,message,created_time,from,attachment,comments.limit(25){from,message}}";
   var posts = [];
+  /* cada 3 vueltas (~15 min) revisa a fondo: anuncios viejos que siguen corriendo también reciben comentarios */
+  var p = PropertiesService.getScriptProperties();
+  var vuelta = Number(p.getProperty("VUELTA_" + b.a.id) || 0) + 1;
+  if (!b.ctx.simulacion) p.setProperty("VUELTA_" + b.a.id, String(vuelta));
+  /* mientras se ponen al corriente los atrasados, esa cola ya revisa todo a fondo: aquí solo lo reciente */
+  var colaActiva = !!p.getProperty("COLA_ESTADO");
+  var paginas = (vuelta % 3 === 1 && !colaActiva) ? PAGINAS_REVISION_PROFUNDA : 1;
   ["feed", "ads_posts"].forEach(function (edge) {
     try {
-      var r = graphGet_(b.a.pageId + "/" + edge, { fields: campos, limit: PUBLICACIONES_A_REVISAR }, b.tok);
+      var r = graphGet_(b.a.pageId + "/" + edge, { fields: campos, limit: paginas > 1 ? 50 : PUBLICACIONES_A_REVISAR }, b.tok);
       posts = posts.concat(r.data || []);
+      for (var i = 1; i < paginas && r.paging && r.paging.next; i++) {
+        r = fetchUrl_(r.paging.next, b.tok);
+        posts = posts.concat(r.data || []);
+      }
     } catch (e) { /* ads_posts puede no estar disponible: seguimos con el feed */ }
   });
+  try {
+    var ya = {}; posts.forEach(function (x) { ya[x.id] = true; });
+    var extra = colaActiva ? [] : idsAnuncios_(b.a, true).filter(function (id) { return !ya[id]; });
+    for (var k = 0; k < extra.length; k += 25) {
+      posts = posts.concat(postsPorIds_(extra.slice(k, k + 25), campos, b.tok));
+    }
+  } catch (e) { Logger.log("anuncios: " + e.message); }
   var vistos = {};
   posts.forEach(function (post) {
     if (vistos[post.id]) return; vistos[post.id] = true;
@@ -464,6 +483,53 @@ function metaFetch_(url) {
   }
 }
 
+/** Lee varias publicaciones por ID. Si Meta no deja leer alguna (anuncios viejos de otra página,
+ *  borrados o sin permiso), las lee una por una y se salta las que fallan, sin detener al agente. */
+function postsPorIds_(ids, campos, tok) {
+  if (!ids.length) return [];
+  try {
+    var rr = graphGet_("", { ids: ids.join(","), fields: campos }, tok);
+    return Object.keys(rr).map(function (id) { return rr[id]; });
+  } catch (e) {
+    var out = [];
+    ids.forEach(function (id) {
+      try { out.push(graphGet_(id, { fields: campos }, tok)); } catch (e2) { /* sin acceso: se salta */ }
+    });
+    return out;
+  }
+}
+
+/** IDs de las publicaciones de anuncios de la página, sacados de TODAS las cuentas publicitarias.
+ *  soloActivos=true: anuncios corriendo (se guarda 1 h). false: todos, también los pasados (se guarda 6 h). */
+function idsAnuncios_(a, soloActivos) {
+  var cache = CacheService.getScriptCache();
+  var k = (soloActivos ? "adsact_" : "adstodos_") + a.pageId;
+  var c = cache.get(k);
+  if (c) return JSON.parse(c);
+  var user = PropertiesService.getScriptProperties().getProperty("META_TOKEN");
+  var estados = soloActivos ? ["ACTIVE"] : ["ACTIVE", "PAUSED", "ARCHIVED", "CAMPAIGN_PAUSED", "ADSET_PAUSED", "IN_PROCESS", "WITH_ISSUES", "DISAPPROVED", "PENDING_REVIEW", "PREAPPROVED", "PENDING_BILLING_INFO"];
+  var ids = {}, cuentas = [];
+  var r = graphGet_("me/adaccounts", { fields: "id", limit: 100 }, user);
+  cuentas = (r.data || []).map(function (x) { return x.id; });
+  while (r.paging && r.paging.next) { r = fetchUrl_(r.paging.next, user); cuentas = cuentas.concat((r.data || []).map(function (x) { return x.id; })); }
+  cuentas.forEach(function (cta) {
+    try {
+      var q = graphGet_(cta + "/ads", { fields: "creative{effective_object_story_id}", effective_status: JSON.stringify(estados), limit: 500 }, user);
+      while (true) {
+        (q.data || []).forEach(function (ad) {
+          var id = ad.creative && ad.creative.effective_object_story_id;
+          if (id && id.indexOf(a.pageId + "_") === 0) ids[id] = true;
+        });
+        if (!(q.paging && q.paging.next)) break;
+        q = fetchUrl_(q.paging.next, user);
+      }
+    } catch (e) { /* una cuenta sin permiso no detiene a las demás */ }
+  });
+  var out = Object.keys(ids);
+  try { cache.put(k, JSON.stringify(out), soloActivos ? 3600 : 21600); } catch (e) {}
+  return out;
+}
+
 /** Oculta un comentario (no lo borra). Facebook: is_hidden; Instagram: hide. */
 function ocultarComentario_(red, id, tok) {
   var campo = red === "instagram" ? "hidden" : "is_hidden";
@@ -685,6 +751,21 @@ function ponerAlCorriente() {
   atrasados();
 }
 
+/** Igual que ponerAlCorriente, pero sin límite de antigüedad: TODO lo que nunca se contestó,
+ *  en publicaciones y en todos los anuncios (activos y pasados). */
+function ponerTodoAlCorriente() {
+  PropertiesService.getScriptProperties().deleteProperty("ATRASO_DESDE");
+  PropertiesService.getScriptProperties().setProperty("ATRASO_DIAS", "3650");
+  ponerAlCorriente();
+}
+
+/** Contesta solo los atrasados de este año (desde el 1 de enero). Si ya hay una lista armándose, la respeta y solo cambia el límite. */
+function soloEsteAno() {
+  PropertiesService.getScriptProperties().setProperty("ATRASO_DESDE", new Date().getFullYear() + "-01-01");
+  if (!PropertiesService.getScriptProperties().getProperty("COLA_ESTADO")) ponerAlCorriente();
+  Logger.log("✅ Solo se contestan los comentarios desde el 1 de enero de " + new Date().getFullYear() + ".");
+}
+
 function detenerAtrasados() {
   ScriptApp.getProjectTriggers().forEach(function (t) {
     if (t.getHandlerFunction() === "atrasados") ScriptApp.deleteTrigger(t);
@@ -704,7 +785,7 @@ function hojaCola_() {
 
 function atrasados() {
   var lock = LockService.getScriptLock();
-  if (!lock.tryLock(5000)) return;
+  if (!lock.tryLock(60000)) return;           // espera a que termine la revisión normal
   var t0 = Date.now();
   try {
     var p = PropertiesService.getScriptProperties();
@@ -723,16 +804,23 @@ function atrasados() {
 }
 
 /** Recorre TODAS las publicaciones (y anuncios) y junta los comentarios sin respuesta. Reanudable. */
+/** Desde cuándo se contestan atrasados: ATRASO_DESDE (fecha, p. ej. 2026-01-01) o, si no hay, ATRASO_DIAS. */
+function limiteAtraso_() {
+  var p = PropertiesService.getScriptProperties();
+  var desde = p.getProperty("ATRASO_DESDE");
+  if (desde) return Date.parse(desde + "T00:00:00-06:00");
+  return Date.now() - Number(p.getProperty("ATRASO_DIAS") || DIAS_ATRASO_DEFAULT) * 86400000;
+}
+
 function armarCola_(estado, t0) {
-  var dias = Number(PropertiesService.getScriptProperties().getProperty("ATRASO_DIAS") || DIAS_ATRASO_DEFAULT);
-  var limite = Date.now() - dias * 86400000;
+  var limite = limiteAtraso_();
   var cola = hojaCola_();
   var agentes = AGENTES.filter(function (a) { return a.activo; });
   estado.i = estado.i || 0;
   while (estado.i < agentes.length) {
     var a = agentes[estado.i], tok = tokenDePagina_(a), hechos = idsProcesados_(a.id);
     var pasos = [];
-    if (a.redes.facebook) pasos.push("feed", "ads_posts");
+    if (a.redes.facebook) pasos.push("feed", "ads_posts", "anuncios");
     if (a.redes.instagram && a.igId) pasos.push("ig");
     estado.paso = estado.paso || 0;
     while (estado.paso < pasos.length) {
@@ -741,7 +829,20 @@ function armarCola_(estado, t0) {
       var url = estado.url || null;
       do {
         var r;
-        if (paso === "ig") {
+        if (paso === "anuncios") {
+          /* todos los anuncios de la página (activos y pasados), de 25 en 25 */
+          var todos = [];
+          try { todos = idsAnuncios_(a, false); } catch (e) { Logger.log("anuncios: " + e.message); }
+          estado.k = estado.k || 0;
+          var lote = todos.slice(estado.k, estado.k + 25);
+          estado.k += 25;
+          r = { data: postsPorIds_(lote, "id,message,comments.limit(100){id,message,created_time,from,comments.limit(25){from}}", tok) };
+          if (estado.k < todos.length) r.paging = { next: "siguiente" }; else estado.k = 0;
+          url = null;
+        }
+        if (paso === "anuncios") {
+          /* ya trae r.data */
+        } else if (paso === "ig") {
           var igu = graphGet_(a.igId, { fields: "username" }, tok).username;
           r = url ? fetchUrl_(url, tok) : graphGet_(a.igId + "/media", { fields: "id,caption,comments.limit(100){id,text,username,timestamp,replies{username}}", limit: 50 }, tok);
           (r.data || []).forEach(function (m) {
@@ -751,8 +852,9 @@ function armarCola_(estado, t0) {
               filas.push([a.id, "instagram", c.id, c.timestamp, c.text.slice(0, 1000), (m.caption || "").slice(0, 300), "pendiente"]);
             });
           });
-        } else {
-          try {
+        }
+        if (paso !== "ig") {
+          if (paso !== "anuncios") try {
             r = url ? fetchUrl_(url, tok) : graphGet_(a.pageId + "/" + paso, { fields: "id,message,comments.limit(100){id,message,created_time,from,comments.limit(25){from}}", limit: 50 }, tok);
           } catch (e) {
             if (paso !== "ads_posts") throw e;
@@ -770,8 +872,9 @@ function armarCola_(estado, t0) {
           });
         }
         url = r.paging && r.paging.next ? r.paging.next : null;
+        if (paso === "anuncios" && url) url = "siguiente";
         if (filas.length) { cola.getRange(cola.getLastRow() + 1, 1, filas.length, 7).setValues(filas); filas = []; }
-        if ((Date.now() - t0) / 1000 > 200) { estado.url = url; if (!url) { estado.paso++; estado.url = null; } return; }
+        if ((Date.now() - t0) / 1000 > 170) { estado.url = url; if (!url) { estado.paso++; estado.url = null; } return; }
       } while (url);
       estado.paso++; estado.url = null;
     }
@@ -796,9 +899,10 @@ function contestarCola_(t0) {
   var vals = n > 1 ? cola.getRange(2, 1, n - 1, 7).getValues() : [];
   var ctx = { simulacion: false, t0: t0, respondidas: 0 };
   var porCuenta = {};
-  var pendientes = 0;
+  var pendientes = 0, limite = limiteAtraso_(), viejos = [];
   for (var i = 0; i < vals.length; i++) {
     if (vals[i][6] !== "pendiente") continue;
+    if (Date.parse(vals[i][3]) < limite) { viejos.push(i + 2); continue; }
     if (!hayTiempo_(ctx)) { pendientes++; continue; }
     var r = vals[i], a = AGENTES.filter(function (x) { return x.id === r[0]; })[0];
     if (!a) continue;
@@ -817,6 +921,7 @@ function contestarCola_(t0) {
       cola.getRange(fila, 7).setValue(pc.hechos[r[2]] ? "hecho" : "pendiente");
     })(r, i + 2);
   }
+  viejos.forEach(function (f) { cola.getRange(f, 7).setValue("fuera de fecha"); });
   var quedan = cola.getRange(2, 7, Math.max(1, cola.getLastRow() - 1), 1).getValues().filter(function (x) { return x[0] === "pendiente"; }).length;
   if (!quedan) {
     detenerAtrasados();
