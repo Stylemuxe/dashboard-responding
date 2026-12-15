@@ -1795,7 +1795,7 @@ function deleteEvent(id) {
 }
 
 /* ================= Sincronización con Google Sheets ================= */
-let syncing = false, lastSyncAt = null, syncTimer = null, syncError = false, scriptViejo = false;
+let syncing = false, lastSyncAt = null, syncTimer = null, syncError = false, scriptViejo = false, syncErrMsg = "";
 
 function scheduleSync() { clearTimeout(syncTimer); syncTimer = setTimeout(syncNow, 1200); updateSyncPill(); }
 
@@ -1834,7 +1834,11 @@ async function syncNow() {
       deletes: sent.filter(p => p.op === "del").map(p => p.id),
     });
     if (data && data.error === "login") { localStorage.removeItem("responding_eth_sesion"); location.reload(); return; }
-    if (!data || !data.ok || !Array.isArray(data.events)) throw new Error("respuesta inválida");
+    if (data && data.error && /ocupado/.test(data.error) && !syncNow._retry) {
+      /* el servidor estaba guardando lo de otra persona: reintentar solo una vez en unos segundos */
+      syncNow._retry = true; syncing = false; setTimeout(() => { syncNow().finally(() => { syncNow._retry = false; }); }, 4000); return;
+    }
+    if (!data || !data.ok || !Array.isArray(data.events)) throw new Error(data && data.error ? "servidor: " + data.error : "respuesta inválida");
     /* quitar de la cola solo lo que sí se envió */
     pending = pending.filter(p => sent.indexOf(p) === -1);
     savePending();
@@ -1856,6 +1860,13 @@ async function syncNow() {
     renderAll();
   } catch (e) {
     syncError = true;
+    const msg = String(e && e.message || e);
+    syncErrMsg = /abort/i.test(msg) ? "El Sheet tardó demasiado en responder (internet lento). Intenta de nuevo."
+      : /failed to fetch|networkerror|load failed/i.test(msg) ? "No hay conexión con Google. Revisa el internet o que la URL esté completa y termine en /exec."
+      : /json|unexpected token/i.test(msg) ? "La URL no es la correcta: debe terminar en /exec."
+      : /ocupado/i.test(msg) ? "El Sheet estaba ocupado guardando lo de otra persona. Toca Sincronizar ahora en unos segundos."
+      : /sin acceso/i.test(msg) ? "Tu usuario no tiene acceso a esta área."
+      : "Error: " + msg;
   }
   syncing = false;
   updateSyncPill();
@@ -1905,7 +1916,7 @@ document.getElementById("cfgSave").onclick = async () => {
   cfgStatus.textContent = "Sincronizando…"; cfgStatus.style.color = "var(--text-2)";
   await syncNow();
   cfgStatus.textContent = scriptViejo ? "⚠️ El Apps Script es de una versión anterior: pega el apps_script.gs nuevo e impleméntalo como nueva versión."
-                        : syncError ? "❌ No se pudo conectar. Revisa la URL y que la app esté implementada para 'Cualquier persona'." : "✅ ¡Conectado! Los datos ya están en el Sheet.";
+                        : syncError ? "❌ No se pudo conectar. " + (syncErrMsg || "Revisa la URL y que la app esté implementada para 'Cualquier persona'.") : "✅ ¡Conectado! Los datos ya están en el Sheet.";
   cfgStatus.style.color = syncError ? "#d03b3b" : "var(--good)";
 };
 document.getElementById("cfgTest").onclick = async () => {
@@ -1913,7 +1924,7 @@ document.getElementById("cfgTest").onclick = async () => {
   cfgStatus.textContent = "Sincronizando…"; cfgStatus.style.color = "var(--text-2)";
   await syncNow();
   cfgStatus.textContent = scriptViejo ? "⚠️ El Apps Script es de una versión anterior: pega el apps_script.gs nuevo e impleméntalo como nueva versión."
-                        : syncError ? "❌ Sin conexión con el Sheet" : "✅ Sincronizado correctamente";
+                        : syncError ? "❌ Sin conexión con el Sheet. " + (syncErrMsg || "") : "✅ Sincronizado correctamente";
   cfgStatus.style.color = syncError ? "#d03b3b" : "var(--good)";
 };
 document.getElementById("cfgRemove").onclick = () => {

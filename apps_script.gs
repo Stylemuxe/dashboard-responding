@@ -59,8 +59,10 @@ function handle(d) {
   if (!u || u.hash !== sha256(String(d.pass || ""))) return json({ ok: false, error: "login" });
   var rol = u.rol;
   if (u.solo && d.interfaz !== u.solo) return json({ ok: false, error: "sin acceso a esta interfaz" });
+  /* solo los guardados y borrados hacen fila; las consultas (lo más común) no esperan turno */
+  var escribe = (d.adds && d.adds.length) || (d.deletes && d.deletes.length);
   var lock = LockService.getScriptLock();
-  var gotLock = lock.tryLock(10000);
+  var gotLock = escribe ? lock.tryLock(28000) : true;
   if (!gotLock) return json({ ok: false, error: "ocupado, intenta de nuevo" });
   try {
     var hoja = sheetNameFor(d.interfaz);
@@ -108,7 +110,7 @@ function handle(d) {
     }
     return json({ ok: true, hoja: hoja, events: out });
   } finally {
-    lock.releaseLock();
+    if (escribe) lock.releaseLock();
   }
 }
 
