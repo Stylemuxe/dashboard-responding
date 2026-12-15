@@ -434,6 +434,17 @@
     margin-top: 3px; font-size: 12px; font-style: italic; color: var(--text-2);
     overflow-wrap: break-word;
   }
+  .hist-item .h-resp {
+    margin-top: 5px; font-size: 12px; color: var(--text-2); overflow-wrap: break-word;
+    padding: 6px 10px; border-radius: 10px; border-left: 3px solid var(--s3);
+    background: color-mix(in srgb, var(--s3) 10%, transparent);
+  }
+  .hist-item .h-resp b { font-weight: 700; color: var(--text); }
+  .hist-item .h-link {
+    display: inline-block; margin-top: 5px; font-size: 11.5px; font-weight: 700;
+    color: var(--accent); text-decoration: none;
+  }
+  .hist-item .h-link:hover { text-decoration: underline; }
   .hist-item .h-time { color: var(--muted); font-size: 11.5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
   .hist-item .h-del {
     width: 28px; height: 28px; border: none; border-radius: 8px; background: transparent;
@@ -2621,6 +2632,19 @@ function renderNegFeed(evs) {
 
 /* --- historial --- */
 const FMT_HIST = new Intl.DateTimeFormat("es-MX", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+const esc = t => String(t || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
+/* los registros del agente guardan en "texto" el comentario (c), la respuesta (r), el enlace (u) y el autor (a) */
+function agenteInfo(ev) {
+  if (!ev || ev.who !== "agente" || !ev.texto || ev.texto[0] !== "{") return null;
+  try { const o = JSON.parse(ev.texto); return (o && (o.c || o.r || o.u)) ? o : null; } catch (e) { return null; }
+}
+/* la fila de QUEJA del agente no trae el detalle: lo toma de la fila del mismo comentario (misma hora y cuenta) */
+function agenteInfoQueja(ev) {
+  const par = state.events.find(e => e.who === "agente" && !esNeg(e.tipo) && e.ts === ev.ts && e.cuenta === ev.cuenta && e.red === ev.red);
+  return agenteInfo(par);
+}
+const linkRed = (u, red) => u ? `<a class="h-link" href="${esc(u)}" target="_blank" rel="noopener">Ver en ${redNombre(red)} ↗</a>` : "";
+const textoVisible = ev => { const i = agenteInfo(ev); return i ? (i.c || "") : (ev.texto || ""); };
 function renderHist() {
   const box = document.getElementById("histList");
   box.innerHTML = "";
@@ -2652,13 +2676,24 @@ function renderHist() {
     } else if (esNeg(ev.tipo)) {
       badge = '<span class="h-badge" style="background:#d03b3b">Queja</span>';
       desc = `<b>+${ev.cantidad}</b> negativo(s): ${NEG_LBL[ev.tipo.slice(4)] || "otro"} · ${cuentaNombre(ev.cuenta)} · ${redNombre(ev.red)}`;
-      if (ev.texto) desc += `<div class="h-quote">"${ev.texto.replace(/</g, "&lt;")}"</div>`;
+      if (ev.texto) desc += `<div class="h-quote">"${esc(ev.texto)}"</div>`;
+      const q = ev.who === "agente" ? agenteInfoQueja(ev) : null;
+      if (q) {
+        if (q.r) desc += `<div class="h-resp"><b>🤖 Respondió:</b> ${esc(q.r)}</div>`;
+        desc += linkRed(q.u, ev.red);
+      }
     } else {
       badge = ev.who === "agente"
         ? '<span class="h-badge" style="background:var(--s3)">🤖 Agente</span>'
         : '<span class="h-badge" style="background:var(--s1)">Andrea</span>';
       const tl = ev.tipo === "mensaje" ? "mensaje(s)" : ev.tipo === "resena" ? "reseña(s)" : "comentario(s)";
       desc = `<b>+${ev.cantidad}</b> ${tl} · ${cuentaNombre(ev.cuenta)} · ${redNombre(ev.red)}`;
+      const info = agenteInfo(ev);
+      if (info) {
+        if (info.c) desc += `<div class="h-quote">${info.a ? esc(info.a) + ": " : ""}"${esc(info.c)}"</div>`;
+        if (info.r) desc += `<div class="h-resp"><b>🤖 Respondió:</b> ${esc(info.r)}</div>`;
+        desc += linkRed(info.u, ev.red);
+      }
     }
     item.innerHTML = `${badge}<div class="h-main">${desc}</div>
       <span class="h-time">${FMT_HIST.format(ev.ts)}</span>
@@ -2698,7 +2733,7 @@ document.getElementById("expCsv").onclick = () => {
       ev.red ? redNombre(ev.red) : "",
       esNeg(ev.tipo) ? '"negativo: ' + (NEG_LBL[ev.tipo.slice(4)] || "otro") + '"' : (ev.tipo === "resena" ? "reseña" : ev.tipo),
       ev.cantidad,
-      '"' + (ev.texto ? String(ev.texto).replace(/"/g, '""') : "") + '"'].join(",") + "\n";
+      '"' + String(textoVisible(ev)).replace(/"/g, '""') + '"'].join(",") + "\n";
   }
   download("responding_" + todayKey() + ".csv", csv, "text/csv;charset=utf-8");
   toast("CSV exportado ⬇️");

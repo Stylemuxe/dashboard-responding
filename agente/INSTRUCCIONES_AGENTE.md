@@ -1,7 +1,12 @@
-# Agente de Responding · Equilibrio Total Edomex
+# Agente de Responding · Equilibrio Total
 
-Contesta solo, cada 5 minutos, los **comentarios y mensajes de Facebook e Instagram** de
-**Equilibrio Total Edomex** (@equilibriototaledomex). Usa Claude y el Manual de Responding del dashboard.
+Contesta solo, cada 5 minutos, los **comentarios y mensajes de Facebook e Instagram** de estas páginas,
+usando Claude y el Manual de Responding del dashboard:
+
+| Cuenta (id del dashboard) | Facebook | Instagram | Activo desde |
+|---|---|---|---|
+| `edomex` · Equilibrio Total Edomex | facebook.com/EquilibrioTotalEdomex (110427318472531) | @equilibriototaledomex | 12-dic-2026 |
+| `et` · Equilibrio Total (página principal) | facebook.com/EulibrioTotal (103426168998997) | @equilibriototalmx | 15-dic-2026 |
 
 - Todo lo dirige al WhatsApp **https://wa.link/equilibriototal**.
 - Nunca da precios ni direcciones exactas. Si la respuesta trae un precio o un mapa, el script

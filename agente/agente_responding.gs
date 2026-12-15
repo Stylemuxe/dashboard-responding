@@ -26,6 +26,16 @@ var AGENTES = [
     servicios: "fisioterapia, quiropráctica y acupuntura",
     redes: { facebook: true, instagram: true },
     activo: true
+  },
+  {
+    id: "et",                                  // mismo id que usa el dashboard ("Equilibrio Total")
+    nombre: "Equilibrio Total",
+    pageId: "103426168998997",                 // facebook.com/EulibrioTotal (página principal, 27 mil seguidores)
+    igId: "17841461073417399",                 // @equilibriototalmx
+    whatsapp: "https://wa.link/equilibriototal",
+    servicios: "fisioterapia, quiropráctica y acupuntura",
+    redes: { facebook: true, instagram: true },
+    activo: true
   }
 ];
 
@@ -138,7 +148,7 @@ function hayTiempo_(ctx) {
 /* ---------- Comentarios de Facebook (publicaciones y anuncios) ---------- */
 function comentariosFacebook_(b) {
   var campos = "id,message,created_time,comments.limit(50).order(reverse_chronological)" +
-               "{id,message,created_time,from,attachment,comments.limit(25){from,message}}";
+               "{id,message,created_time,from,attachment,permalink_url,comments.limit(25){from,message}}";
   var posts = [];
   /* cada 3 vueltas (~15 min) revisa a fondo: anuncios viejos que siguen corriendo también reciben comentarios */
   var p = PropertiesService.getScriptProperties();
@@ -183,6 +193,7 @@ function comentariosFacebook_(b) {
         red: "facebook", tipo: "comentario", itemId: c.id, fecha: c.created_time,
         autor: c.from ? c.from.name : "", texto: texto,
         contexto: post.message ? "Publicación: " + post.message.slice(0, 400) : "",
+        link: c.permalink_url || enlace_(b.a, "facebook", "comentario", c.id),
         publicar: function (respuesta) {
           return graphPost_(c.id + "/comments", { message: respuesta }, b.tok);
         }
@@ -194,7 +205,7 @@ function comentariosFacebook_(b) {
 /* ---------- Comentarios de Instagram ---------- */
 function comentariosInstagram_(b) {
   var ig = graphGet_(b.a.igId, { fields: "username" }, b.tok);
-  var campos = "id,caption,timestamp,comments.limit(50){id,text,username,timestamp,replies{username,text}}";
+  var campos = "id,caption,timestamp,permalink,comments.limit(50){id,text,username,timestamp,replies{username,text}}";
   var r = graphGet_(b.a.igId + "/media", { fields: campos, limit: PUBLICACIONES_A_REVISAR }, b.tok);
   (r.data || []).forEach(function (m) {
     ((m.comments && m.comments.data) || []).forEach(function (c) {
@@ -212,6 +223,7 @@ function comentariosInstagram_(b) {
         red: "instagram", tipo: "comentario", itemId: c.id, fecha: c.timestamp,
         autor: "@" + c.username, texto: c.text,
         contexto: m.caption ? "Publicación: " + m.caption.slice(0, 400) : "",
+        link: m.permalink || enlace_(b.a, "instagram", "comentario", c.id),
         publicar: function (respuesta) {
           return graphPost_(c.id + "/replies", { message: respuesta }, b.tok);
         }
@@ -248,6 +260,7 @@ function mensajes_(b, plataforma) {
       autor: ultimo.from.name || ultimo.from.username || "",
       texto: ultimo.message || "[envió un archivo o imagen]",
       contexto: "Conversación hasta ahora (lo último es lo que hay que contestar):\n" + historial,
+      link: enlace_(b.a, red, "mensaje", ultimo.id),
       publicar: function (respuesta) {
         return graphPost_(b.a.pageId + "/messages", {
           recipient: JSON.stringify({ id: ultimo.from.id }),
@@ -599,10 +612,30 @@ function registrarEnDashboard_(a, item, dec) {
   if (!sh) return;
   var ts = Date.now();
   var id = function () { return "ag" + ts.toString(36) + Math.random().toString(36).slice(2, 7); };
-  sh.appendRow([id(), ts, "agente", item.tipo, a.id, item.red, 1, new Date(ts), ""]);
+  /* el dashboard muestra el comentario, la respuesta y un enlace para verlo en la red */
+  var detalle = JSON.stringify({
+    c: String(item.texto || "").slice(0, 400),
+    r: String(dec.respuesta || "").slice(0, 700),
+    u: item.link || "",
+    a: String(item.autor || "").slice(0, 60)
+  });
+  sh.appendRow([id(), ts, "agente", item.tipo, a.id, item.red, 1, new Date(ts), detalle]);
   if (dec.negativo && dec.motivo_negativo !== "ninguno") {
     sh.appendRow([id(), ts, "agente", "neg_" + dec.motivo_negativo, a.id, item.red, 1, new Date(ts), String(item.texto).slice(0, 500)]);
   }
+}
+
+/** Enlace para abrir el comentario o la conversación en Facebook / Instagram. */
+function enlace_(a, red, tipo, id) {
+  if (tipo === "mensaje") {
+    return red === "instagram"
+      ? "https://business.facebook.com/latest/inbox/instagram?asset_id=" + a.pageId
+      : "https://business.facebook.com/latest/inbox/all?asset_id=" + a.pageId;
+  }
+  if (red === "instagram") return "https://www.instagram.com/";   // Instagram no da enlace directo al comentario
+  var partes = String(id).split("_");                              // comentario de Facebook: POST_COMENTARIO
+  if (partes.length === 2) return "https://www.facebook.com/" + a.pageId + "/posts/" + partes[0] + "?comment_id=" + partes[1];
+  return "https://www.facebook.com/" + a.pageId;
 }
 
 /** Si algo falla (token vencido, sin saldo en Claude…), avisa por correo una vez al día. */
@@ -913,6 +946,7 @@ function contestarCola_(t0) {
       atender_({ a: a, tok: pc.tok, hechos: pc.hechos, ctx: ctx }, {
         red: r[1], tipo: "comentario", itemId: String(r[2]), fecha: r[3], autor: "",
         texto: String(r[4]), contexto: r[5] ? "Publicación: " + r[5] : "",
+        link: enlace_(a, r[1], "comentario", String(r[2])),
         publicar: function (respuesta) {
           return r[1] === "instagram" ? graphPost_(r[2] + "/replies", { message: respuesta }, pc.tok)
                                       : graphPost_(r[2] + "/comments", { message: respuesta }, pc.tok);
