@@ -124,14 +124,21 @@ function revisarTodo_(simulacion) {
         if (simulacion) inicio = Date.now() - 3 * 24 * 3600 * 1000; // en prueba mira los últimos 3 días
         var hechos = idsProcesados_(a.id);
         var base = { a: a, tok: tok, inicio: inicio, hechos: hechos, ctx: ctx };
+        /* cada paso va por separado: si Meta falla en uno (p. ej. la bandeja de Instagram), los demás siguen */
+        var pasos = [];
         if (a.redes.facebook) {
-          comentariosFacebook_(base);
-          mensajes_(base, "messenger");
+          pasos.push(["comentarios de Facebook", function () { comentariosFacebook_(base); }]);
+          pasos.push(["Messenger", function () { mensajes_(base, "messenger"); }]);
         }
         if (a.redes.instagram && a.igId) {
-          comentariosInstagram_(base);
-          mensajes_(base, "instagram");
+          pasos.push(["comentarios de Instagram", function () { comentariosInstagram_(base); }]);
+          pasos.push(["mensajes de Instagram", function () { mensajes_(base, "instagram"); }]);
         }
+        var errores = [];
+        pasos.forEach(function (ps) {
+          try { ps[1](); } catch (e) { e.message = ps[0] + ": " + e.message; errores.push(e); }
+        });
+        if (errores.length) avisarError_(a, errores[0]);
       } catch (err) {
         avisarError_(a, err);
       }
@@ -237,8 +244,8 @@ function mensajes_(b, plataforma) {
   var red = plataforma === "instagram" ? "instagram" : "facebook";
   var propio = plataforma === "instagram" ? b.a.igId : b.a.pageId;
   var r = graphGet_(b.a.pageId + "/conversations", {
-    platform: plataforma, limit: 25,
-    fields: "id,updated_time,messages.limit(8){id,message,from,created_time,attachments.limit(1){mime_type}}"
+    platform: plataforma, limit: plataforma === "instagram" ? 10 : 25,
+    fields: "id,updated_time,messages.limit(" + (plataforma === "instagram" ? 5 : 8) + "){id,message,from,created_time,attachments.limit(1){mime_type}}"
   }, b.tok);
   (r.data || []).forEach(function (conv) {
     if (!hayTiempo_(b.ctx)) return;
@@ -487,7 +494,8 @@ function metaFetch_(url) {
     if (!out.error) return out;
     var pasajero = out.error.is_transient || [1, 2, 4, 17, 32, 341, 613].indexOf(Number(out.error.code)) !== -1 ||
                    /timeout|timed out|unknown error|temporarily unavailable|try again/i.test(String(out.error.message));
-    if (!pasajero || i >= esperas.length) {
+    var sinRemedio = /reduce the amount of data/i.test(String(out.error.message));   // reintentar no ayuda
+    if (!pasajero || sinRemedio || i >= esperas.length) {
       var err = new Error("Meta: " + out.error.message);
       err.pasajero = pasajero;
       throw err;
@@ -641,8 +649,16 @@ function enlace_(a, red, tipo, id) {
 /** Si algo falla (token vencido, sin saldo en Claude…), avisa por correo una vez al día. */
 function avisarError_(a, err) {
   if (!err.pasajero && /timeout|timed out|unknown error|temporarily unavailable|try again|Address unavailable|DNS error/i.test(String(err.message))) err.pasajero = true;
-  log_(a, { red: "", tipo: "", itemId: "", texto: "" }, null, (err.pasajero ? "error_pasajero: " : "error: ") + err.message);
-  if (err.pasajero) return;   /* falla momentánea de Meta: se reintenta en la siguiente vuelta, sin correo */
+  if (err.pasajero) {
+    /* falla momentánea de Meta: se reintenta en la siguiente vuelta, sin correo; la misma falla se anota una vez por hora */
+    var cache = CacheService.getScriptCache();
+    var k = "errp_" + a.id + "_" + String(err.message).replace(/[^a-z0-9]/gi, "").slice(0, 60);
+    if (cache.get(k)) return;
+    try { cache.put(k, "1", 3600); } catch (e) {}
+    log_(a, { red: "", tipo: "", itemId: "", texto: "" }, null, "error_pasajero: " + err.message + " (se anota 1 vez por hora)");
+    return;
+  }
+  log_(a, { red: "", tipo: "", itemId: "", texto: "" }, null, "error: " + err.message);
   var p = PropertiesService.getScriptProperties();
   var hoy = Utilities.formatDate(new Date(), "America/Mexico_City", "yyyy-MM-dd");
   if (p.getProperty("AVISO_" + a.id) === hoy) return;
