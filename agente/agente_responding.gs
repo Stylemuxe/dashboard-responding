@@ -161,7 +161,7 @@ function comentariosFacebook_(b) {
   var p = PropertiesService.getScriptProperties();
   var vuelta = Number(p.getProperty("VUELTA_" + b.a.id) || 0) + 1;
   if (!b.ctx.simulacion) p.setProperty("VUELTA_" + b.a.id, String(vuelta));
-  /* mientras se ponen al corriente los atrasados, esa cola ya revisa todo a fondo: aquí solo lo reciente */
+  /* mientras se ponen al corriente los atrasados, la revisión a fondo (páginas viejas del feed) se deja a la cola */
   var colaActiva = !!p.getProperty("COLA_ESTADO");
   var paginas = (vuelta % 3 === 1 && !colaActiva) ? PAGINAS_REVISION_PROFUNDA : 1;
   ["feed", "ads_posts"].forEach(function (edge) {
@@ -176,7 +176,9 @@ function comentariosFacebook_(b) {
   });
   try {
     var ya = {}; posts.forEach(function (x) { ya[x.id] = true; });
-    var extra = colaActiva ? [] : idsAnuncios_(b.a, true).filter(function (id) { return !ya[id]; });
+    /* los anuncios activos se revisan siempre, también mientras corre la cola: la cola solo atiende lo que ya
+       tenía anotado y un anuncio viejo que sigue corriendo recibe comentarios nuevos todos los días */
+    var extra = idsAnuncios_(b.a, true).filter(function (id) { return !ya[id]; });
     for (var k = 0; k < extra.length; k += 25) {
       posts = posts.concat(postsPorIds_(extra.slice(k, k + 25), campos, b.tok));
     }
@@ -531,8 +533,8 @@ function postsPorIds_(ids, campos, tok) {
 function idsAnuncios_(a, soloActivos) {
   var cache = CacheService.getScriptCache();
   var k = (soloActivos ? "adsact_" : "adstodos_") + a.pageId;
-  var c = cache.get(k);
-  if (c) return JSON.parse(c);
+  var c = cacheLeerGrande_(cache, k);
+  if (c) return c;
   var user = PropertiesService.getScriptProperties().getProperty("META_TOKEN");
   var estados = soloActivos ? ["ACTIVE"] : ["ACTIVE", "PAUSED", "ARCHIVED", "CAMPAIGN_PAUSED", "ADSET_PAUSED", "IN_PROCESS", "WITH_ISSUES", "DISAPPROVED", "PENDING_REVIEW", "PREAPPROVED", "PENDING_BILLING_INFO"];
   var ids = {}, cuentas = [];
@@ -553,8 +555,28 @@ function idsAnuncios_(a, soloActivos) {
     } catch (e) { /* una cuenta sin permiso no detiene a las demás */ }
   });
   var out = Object.keys(ids).sort();   // orden fijo: la cola los recorre por posición entre vueltas
-  try { cache.put(k, JSON.stringify(out), soloActivos ? 3600 : 21600); } catch (e) {}
+  cachePonerGrande_(cache, k, out, soloActivos ? 3600 : 21600);
   return out;
+}
+
+/* La caché de Apps Script admite 100 KB por clave y la lista de anuncios de una página puede pasar de 7 000 ids
+   (más de 200 KB): se guarda en pedazos para que no se pierda y no haya que volver a recorrer las 37 cuentas. */
+function cachePonerGrande_(cache, k, valor, seg) {
+  try {
+    var txt = JSON.stringify(valor), TAM = 90000, partes = {}, n = 0;
+    for (var i = 0; i < txt.length; i += TAM) partes[k + "_" + (n++)] = txt.slice(i, i + TAM);
+    partes[k + "_n"] = String(n);
+    cache.putAll(partes, seg);
+  } catch (e) { Logger.log("caché: " + e.message); }
+}
+function cacheLeerGrande_(cache, k) {
+  try {
+    var n = Number(cache.get(k + "_n") || 0);
+    if (!n) return null;
+    var txt = "";
+    for (var i = 0; i < n; i++) { var t = cache.get(k + "_" + i); if (t == null) return null; txt += t; }
+    return JSON.parse(txt);
+  } catch (e) { return null; }
 }
 
 /** Oculta un comentario (no lo borra). Facebook: is_hidden; Instagram: hide. */
