@@ -3291,22 +3291,27 @@ manShowBrand();
 
   /* --- 1) alerta de días sin registros --- */
   function renderAlerta() {
-    const evs = state.events.filter(e => e.who !== "servicios" && e.who !== "agente"); /* solo personas: el agente registra solo */
+    /* la responsable de redes del área: Valeria en gerontología, Fernanda en equilibrio (el agente va aparte) */
+    const area = localStorage.getItem("responding_eth_interfaz") || "equilibrio";
+    const resp = Object.values(USUARIOS).find(u => u.solo === area && u.rol === "redes") || Object.values(USUARIOS).find(u => u.redesEn === area);
+    if (!resp) { alerta.hidden = true; return; }
+    const nombreArea = area === "gerontologia" ? "Gerontología" : "Equilibrio Total";
+    const evs = state.events.filter(e => e.who === "andrea" || (resp.rol === "contact" && e.who === "contact"));
     if (!evs.length) { alerta.hidden = true; return; }
     const ultimo = Math.max(...evs.map(e => e.ts));
     const hoy0 = daysAgo(0).getTime(), ult0 = new Date(ultimo).setHours(0, 0, 0, 0);
     const dias = Math.round((hoy0 - ult0) / DIA);
     let msg = "";
-    if (dias >= 2) msg = `⚠️ El equipo lleva <b>${dias} días sin registrar</b>. El último registro fue el ${fmtF(ultimo)}.`;
+    if (dias >= 2) msg = `⚠️ <b>${resp.nombre}</b> (${nombreArea}) lleva <b>${dias} días sin registrar</b>. Su último registro fue el ${fmtF(ultimo)}.`;
     else {
       const ahora = new Date(), h = ahora.getHours();
       const hoyN = evs.filter(e => e.ts >= hoy0).reduce((s, e) => s + e.cantidad, 0);
       const ayer0 = hoy0 - DIA, corte = ayer0 + (Date.now() - hoy0);
       const ayerN = evs.filter(e => e.ts >= ayer0 && e.ts <= corte).reduce((s, e) => s + e.cantidad, 0);
       if (h >= 11 && ahora.getDay() !== 0 && hoyN === 0)
-        msg = `⚠️ Hoy todavía <b>no hay registros</b>${ayerN ? ` (ayer a esta hora ya iban ${ayerN})` : ""}.`;
+        msg = `⚠️ <b>${resp.nombre}</b> (${nombreArea}) todavía <b>no registra nada hoy</b>${ayerN ? ` (ayer a esta hora ya iban ${ayerN})` : ""}.`;
       else if (h >= 11 && ayerN >= 10 && hoyN < ayerN * 0.4)
-        msg = `⚠️ Hoy vamos <b>${hoyN}</b> registros y ayer a esta hora iban <b>${ayerN}</b>.`;
+        msg = `⚠️ <b>${resp.nombre}</b> (${nombreArea}) lleva <b>${hoyN}</b> registros hoy; ayer a esta hora iban <b>${ayerN}</b>.`;
     }
     alerta.hidden = !msg; alerta.innerHTML = msg;
   }
