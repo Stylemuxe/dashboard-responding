@@ -512,9 +512,15 @@ function postsPorIds_(ids, campos, tok) {
     var rr = graphGet_("", { ids: ids.join(","), fields: campos }, tok);
     return Object.keys(rr).map(function (id) { return rr[id]; });
   } catch (e) {
+    /* el lote falló (casi siempre "Please reduce the amount of data"): uno por uno,
+       y si una publicación sigue fallando, con menos comentarios por página */
     var out = [];
     ids.forEach(function (id) {
-      try { out.push(graphGet_(id, { fields: campos }, tok)); } catch (e2) { /* sin acceso: se salta */ }
+      try { out.push(graphGet_(id, { fields: campos }, tok)); }
+      catch (e2) {
+        try { out.push(graphGet_(id, { fields: campos.replace(/comments\.limit\(\d+\)/, "comments.limit(20)") }, tok)); }
+        catch (e3) { Logger.log("publicación sin leer " + id + ": " + e3.message); }
+      }
     });
     return out;
   }
@@ -546,7 +552,7 @@ function idsAnuncios_(a, soloActivos) {
       }
     } catch (e) { /* una cuenta sin permiso no detiene a las demás */ }
   });
-  var out = Object.keys(ids);
+  var out = Object.keys(ids).sort();   // orden fijo: la cola los recorre por posición entre vueltas
   try { cache.put(k, JSON.stringify(out), soloActivos ? 3600 : 21600); } catch (e) {}
   return out;
 }
@@ -813,6 +819,17 @@ function soloEsteAno() {
   PropertiesService.getScriptProperties().setProperty("ATRASO_DESDE", new Date().getFullYear() + "-01-01");
   if (!PropertiesService.getScriptProperties().getProperty("COLA_ESTADO")) ponerAlCorriente();
   Logger.log("✅ Solo se contestan los comentarios desde el 1 de enero de " + new Date().getFullYear() + ".");
+}
+
+/** Reanuda la cola con lo que ya esté en la pestaña (p. ej. filas agregadas a mano con estado "pendiente"):
+ *  NO vuelve a armar la lista, solo contesta 20 cada 5 minutos hasta vaciarla. */
+function reanudarCola() {
+  var p = PropertiesService.getScriptProperties();
+  p.setProperty("COLA_ESTADO", JSON.stringify({ lista: true }));
+  var hay = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === "atrasados"; });
+  if (!hay) ScriptApp.newTrigger("atrasados").timeBased().everyMinutes(5).create();
+  Logger.log("✅ Cola reanudada: contesta 20 cada 5 minutos lo que esté 'pendiente' en " + HOJA_COLA + ".");
+  atrasados();
 }
 
 function detenerAtrasados() {
