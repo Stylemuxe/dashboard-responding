@@ -3351,7 +3351,7 @@ manShowBrand();
   function renderHeat() {
     const usarTodo = sel.range === "hoy";
     const base = usarTodo ? state.events.filter(e => e.ts >= daysAgo(29).getTime()) : state.events.filter(inRange);
-    const evs = base.filter(e => esResp(e) && e.who !== "agente"); /* el agente contesta solo a cualquier hora: aquí solo personas */
+    const evs = base.filter(esResp); /* el agente cuenta como una persona más del equipo */
     const m = Array.from({ length: 7 }, () => Array(24).fill(0));
     let max = 0, tot = 0;
     evs.forEach(e => { const d = new Date(e.ts); const dd = (d.getDay() + 6) % 7, h = d.getHours(); m[dd][h] += e.cantidad; tot += e.cantidad; });
@@ -3359,7 +3359,7 @@ manShowBrand();
     let h0 = 8, h1 = 21;
     m.forEach(f => f.forEach((v, h) => { if (v) { h0 = Math.min(h0, h); h1 = Math.max(h1, h); } }));
     document.getElementById("heatSub").textContent = (usarTodo ? "Últimos 30 días" : "Periodo elegido") +
-      " · respuestas del equipo (sin el agente) según la hora en que se registraron" + (tot ? "" : " · sin datos");
+      " · respuestas del equipo (incluye al agente) según la hora en que se registraron" + (tot ? "" : " · sin datos");
     let top = null; m.forEach((f, d) => f.forEach((v, h) => { if (v && (!top || v > top.v)) top = { v, d, h }; }));
     let html = '<div class="hm-row hm-head"><span></span>';
     for (let h = h0; h <= h1; h++) html += `<span>${h}</span>`;
