@@ -111,7 +111,8 @@ function revisar() { revisarTodo_(false); }
  * ============================================================ */
 function revisarTodo_(simulacion) {
   var lock = LockService.getScriptLock();
-  if (!lock.tryLock(5000)) return;            // ya hay otra vuelta corriendo
+  /* la cola de atrasados ocupa el candado ~3 min de cada 5: se espera hasta 2 min para no saltarse la ronda */
+  if (!lock.tryLock(120000)) return;          // ya hay otra vuelta corriendo
   var t0 = Date.now();
   var ctx = { simulacion: !!simulacion, t0: t0, respondidas: 0 };
   try {
