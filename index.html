@@ -1463,6 +1463,13 @@
         <input type="date" id="histFecha">
         <button id="histFechaClear" class="chip">Todos</button>
       </div>
+      <div class="filters" id="histTipos" style="margin-bottom:12px">
+        <button data-t="" class="sel">Todo</button>
+        <button data-t="contact">📞 Contact center</button>
+        <button data-t="agente">🤖 Agente</button>
+        <button data-t="manual">✍️ Manual</button>
+        <button data-t="queja">😠 Quejas</button>
+      </div>
       <div class="hist" id="histList"></div>
       <div class="data-actions">
         <button id="expCsv">⬇️ Exportar CSV</button>
@@ -2672,11 +2679,14 @@ function renderHist() {
   const box = document.getElementById("histList");
   box.innerHTML = "";
   let evs = state.events.filter(e => e.who !== "servicios").sort((a, b) => b.ts - a.ts);
+  const T = sel.histTipo || "";
+  if (T) evs = evs.filter(e => T === "contact" ? e.who === "contact" : T === "queja" ? esNeg(e.tipo)
+    : T === "agente" ? e.who === "agente" && !esNeg(e.tipo) : e.who === "andrea" && !esNeg(e.tipo));
   if (sel.histFecha) evs = evs.filter(e => dayKey(e.ts) === sel.histFecha);
   else evs = evs.slice(0, 150);
   if (!evs.length) {
-    box.innerHTML = sel.histFecha
-      ? '<div class="empty">Sin registros en ese día</div>'
+    box.innerHTML = (sel.histFecha || T)
+      ? '<div class="empty">Sin registros con ese filtro</div>'
       : '<div class="empty">Aún no hay registros. ¡El primero es el que cuenta! 💪</div>';
     return;
   }
@@ -2725,6 +2735,11 @@ function renderHist() {
     box.appendChild(item);
   }
 }
+document.querySelectorAll("#histTipos button").forEach(b => b.onclick = () => {
+  sel.histTipo = b.dataset.t;
+  document.querySelectorAll("#histTipos button").forEach(x => x.classList.toggle("sel", x === b));
+  renderHist();
+});
 const histFechaInput = document.getElementById("histFecha");
 histFechaInput.max = todayKey();
 histFechaInput.value = sel.histFecha || "";
