@@ -3293,16 +3293,16 @@ manShowBrand();
   function renderAlerta() {
     /* la responsable de redes del área: Valeria en gerontología, Fernanda en equilibrio (el agente va aparte) */
     const area = localStorage.getItem("responding_eth_interfaz") || "equilibrio";
-    const resp = Object.values(USUARIOS).find(u => u.solo === area && u.rol === "redes") || Object.values(USUARIOS).find(u => u.redesEn === area);
-    if (!resp) { alerta.hidden = true; return; }
+    /* registro manual: Valeria en gerontología; en equilibrio registra el agente (bot), así que ahí se vigila al bot */
+    const resp = Object.values(USUARIOS).find(u => u.solo === area && u.rol === "redes") || { nombre: "El agente (bot)", bot: true };
     const nombreArea = area === "gerontologia" ? "Gerontología" : "Equilibrio Total";
-    const evs = state.events.filter(e => e.who === "andrea" || (resp.rol === "contact" && e.who === "contact"));
+    const evs = state.events.filter(e => resp.bot ? e.who === "agente" : e.who === "andrea");
     if (!evs.length) { alerta.hidden = true; return; }
     const ultimo = Math.max(...evs.map(e => e.ts));
     const hoy0 = daysAgo(0).getTime(), ult0 = new Date(ultimo).setHours(0, 0, 0, 0);
     const dias = Math.round((hoy0 - ult0) / DIA);
     let msg = "";
-    if (dias >= 2) msg = `⚠️ <b>${resp.nombre}</b> (${nombreArea}) lleva <b>${dias} días sin registrar</b>. Su último registro fue el ${fmtF(ultimo)}.`;
+    if (dias >= 2) msg = `⚠️ <b>${resp.nombre}</b> (${nombreArea}) lleva <b>${dias} días sin registrar</b>. Su último registro fue el ${fmtF(ultimo)}.${resp.bot ? " Revisa que el agente siga prendido." : ""}`;
     else {
       const ahora = new Date(), h = ahora.getHours();
       const hoyN = evs.filter(e => e.ts >= hoy0).reduce((s, e) => s + e.cantidad, 0);
