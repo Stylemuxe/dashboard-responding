@@ -1460,7 +1460,9 @@
       <h2>Historial de registros</h2>
       <div class="sub">Los más recientes primero. Puedes borrar cualquier registro con ✕.</div>
       <div class="date-row" style="margin-bottom:12px">
-        <input type="date" id="histFecha">
+        <input type="date" id="histFecha" title="Un día">
+        <span style="color:var(--text-2);font-size:13px">o mes</span>
+        <input type="month" id="histMes" title="Todo un mes">
         <button id="histFechaClear" class="chip">Todos</button>
       </div>
       <div class="filters" id="histTipos" style="margin-bottom:12px">
@@ -2683,9 +2685,10 @@ function renderHist() {
   if (T) evs = evs.filter(e => T === "contact" ? e.who === "contact" : T === "queja" ? esNeg(e.tipo)
     : T === "agente" ? e.who === "agente" && !esNeg(e.tipo) : e.who === "andrea" && !esNeg(e.tipo));
   if (sel.histFecha) evs = evs.filter(e => dayKey(e.ts) === sel.histFecha);
+  else if (sel.histMes) evs = evs.filter(e => dayKey(e.ts).slice(0, 7) === sel.histMes);
   else evs = evs.slice(0, 150);
   if (!evs.length) {
-    box.innerHTML = (sel.histFecha || T)
+    box.innerHTML = (sel.histFecha || sel.histMes || T)
       ? '<div class="empty">Sin registros con ese filtro</div>'
       : '<div class="empty">Aún no hay registros. ¡El primero es el que cuenta! 💪</div>';
     return;
@@ -2743,13 +2746,21 @@ document.querySelectorAll("#histTipos button").forEach(b => b.onclick = () => {
 const histFechaInput = document.getElementById("histFecha");
 histFechaInput.max = todayKey();
 histFechaInput.value = sel.histFecha || "";
+const histMesInput = document.getElementById("histMes");
+histMesInput.value = sel.histFecha ? "" : (sel.histMes || "");
 histFechaInput.addEventListener("change", () => {
   sel.histFecha = histFechaInput.value;
+  if (sel.histFecha) { sel.histMes = ""; histMesInput.value = ""; }
+  saveSel(); renderHist();
+});
+histMesInput.addEventListener("change", () => {
+  sel.histMes = histMesInput.value;
+  if (sel.histMes) { sel.histFecha = ""; histFechaInput.value = ""; }
   saveSel(); renderHist();
 });
 document.getElementById("histFechaClear").onclick = () => {
-  sel.histFecha = "";
-  histFechaInput.value = "";
+  sel.histFecha = ""; sel.histMes = "";
+  histFechaInput.value = ""; histMesInput.value = "";
   saveSel(); renderHist();
 };
 
