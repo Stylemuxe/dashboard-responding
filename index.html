@@ -1185,6 +1185,29 @@
   #loginModal input:-webkit-autofill { -webkit-box-shadow: 0 0 0 40px #fff inset !important; -webkit-text-fill-color: #1E1E1E !important; }
   #loginModal #loginOk { margin-top: 18px; }
   #loginModal .login-slogan { color: #1F3A5F; }
+
+  /* ===== alerta, comparación y mapa de horas ===== */
+  .alerta-reg { margin-top: 14px; padding: 12px 18px; border-radius: 18px; background: #F4EDE3; color: #1F3A5F; font-size: 14px; font-weight: 600;
+    border: 2px solid #A7BA8D; box-shadow: 0 10px 26px -14px rgba(0,0,0,.45); animation: dropIn .6s both, alertPulse 2.6s ease-in-out infinite; }
+  .alerta-reg b { color: #1E1E1E; }
+  @keyframes alertPulse { 50% { box-shadow: 0 0 0 6px rgba(167,186,141,.35), 0 10px 26px -14px rgba(0,0,0,.45); } }
+  .delta { display: inline-block; margin-top: 6px; padding: 3px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 700; }
+  .delta:empty { display: none; }
+  .delta.up { background: rgba(167,186,141,.28); color: #4d6a35; }
+  .delta.down { background: rgba(208,59,59,.14); color: #b03030; }
+  .delta.eq { background: rgba(218,218,218,.5); color: var(--text-2); }
+  :root[data-theme="dark"] .delta.up { color: #c4d6a8; } :root[data-theme="dark"] .delta.down { color: #ff9b9b; }
+  .tile:first-child .delta { background: rgba(255,255,255,.22) !important; color: #fff !important; }
+  .heat { margin-top: 12px; overflow-x: auto; }
+  .hm-row { display: grid; grid-template-columns: 38px repeat(auto-fit, minmax(18px, 1fr)); gap: 4px; margin-bottom: 4px; min-width: 520px; }
+  .hm-head span { font-size: 10.5px; color: var(--muted); text-align: center; font-weight: 600; }
+  .hm-day { font-size: 12px; font-weight: 700; color: var(--text-2); align-self: center; }
+  .hm-cell { height: 24px; border-radius: 6px; background: color-mix(in srgb, var(--s1) calc(var(--a) * 100%), transparent);
+    transition: transform .2s; animation: pop .5s cubic-bezier(.34,1.56,.64,1) both; }
+  .hm-cell.zero { background: color-mix(in srgb, var(--text-1) 6%, transparent); }
+  .hm-cell:hover { transform: scale(1.25); outline: 2px solid var(--s3); }
+  .hm-note { margin-top: 6px; font-size: 12px; font-style: italic; color: var(--muted); }
+  .hm-top { margin-top: 12px; font-size: 13.5px; color: var(--text-2); }
 </style>
 <link rel="icon" type="image/png" href="assets/icono-eth.png">
 <link rel="apple-touch-icon" href="assets/icono-eth.png">
@@ -3245,6 +3268,113 @@ manShowBrand();
       prev = v;
     }, 1100);
   }).observe(hc, { childList: true, characterData: true, subtree: true });
+})();
+</script>
+<script>
+/* ===== extras: alerta sin registros, comparación con el periodo anterior y mapa de horas ===== */
+(() => {
+  try { if (typeof renderAll !== "function" || !state) return; } catch (e) { return; } /* sin sesión: la página no cargó */
+  const DIA = 86400000;
+  const esResp = e => e.who !== "servicios" && e.who !== "contact" && !esNeg(e.tipo);
+  const fmtF = ts => new Date(ts).toLocaleDateString("es-MX", { weekday: "long", day: "numeric", month: "long" });
+
+  /* --- contenedores --- */
+  const main = document.querySelector(".main");
+  const alerta = document.createElement("div"); alerta.id = "alertaReg"; alerta.className = "alerta-reg"; alerta.hidden = true;
+  main.insertBefore(alerta, document.querySelector(".main > section.tab"));
+  const TILES = [["stTotal", "total", true], ["stCon", "con", true], ["stAge", "age", true], ["stAsi", "asi", true], ["stNeg", "neg", false]];
+  TILES.forEach(([id]) => { const v = document.getElementById(id); const s = document.createElement("div"); s.className = "delta"; s.id = "dl_" + id; v.after(s); });
+  const funnelCard = document.getElementById("funnel").closest(".card");
+  const heat = document.createElement("div"); heat.className = "card"; heat.id = "heatCard";
+  heat.innerHTML = '<h2>¿A qué hora se responde más?</h2><div class="sub" id="heatSub"></div><div class="heat" id="heatGrid"></div>';
+  funnelCard.after(heat);
+
+  /* --- 1) alerta de días sin registros --- */
+  function renderAlerta() {
+    const evs = state.events.filter(e => e.who !== "servicios" && e.who !== "agente"); /* solo personas: el agente registra solo */
+    if (!evs.length) { alerta.hidden = true; return; }
+    const ultimo = Math.max(...evs.map(e => e.ts));
+    const hoy0 = daysAgo(0).getTime(), ult0 = new Date(ultimo).setHours(0, 0, 0, 0);
+    const dias = Math.round((hoy0 - ult0) / DIA);
+    let msg = "";
+    if (dias >= 2) msg = `⚠️ El equipo lleva <b>${dias} días sin registrar</b>. El último registro fue el ${fmtF(ultimo)}.`;
+    else {
+      const ahora = new Date(), h = ahora.getHours();
+      const hoyN = evs.filter(e => e.ts >= hoy0).reduce((s, e) => s + e.cantidad, 0);
+      const ayer0 = hoy0 - DIA, corte = ayer0 + (Date.now() - hoy0);
+      const ayerN = evs.filter(e => e.ts >= ayer0 && e.ts <= corte).reduce((s, e) => s + e.cantidad, 0);
+      if (h >= 11 && ahora.getDay() !== 0 && hoyN === 0)
+        msg = `⚠️ Hoy todavía <b>no hay registros</b>${ayerN ? ` (ayer a esta hora ya iban ${ayerN})` : ""}.`;
+      else if (h >= 11 && ayerN >= 10 && hoyN < ayerN * 0.4)
+        msg = `⚠️ Hoy vamos <b>${hoyN}</b> registros y ayer a esta hora iban <b>${ayerN}</b>.`;
+    }
+    alerta.hidden = !msg; alerta.innerHTML = msg;
+  }
+
+  /* --- 2) comparación con el periodo anterior --- */
+  function prevBounds() {
+    const r = sel.range;
+    if (r === "todo") return null;
+    const ini = rangeStart(r), fin = Math.min(rangeEnd(r), Date.now());
+    if (r === "hoy") return { ini: ini - DIA, fin: fin - DIA, lbl: "ayer", largo: "ayer a esta hora" };
+    if (!ini) return null;
+    const largo = Math.round((daysAgo(0).getTime() - ini) / DIA) + 1;
+    if (r === "7d" || r === "30d") return { ini: ini - largo * DIA, fin: ini - 1, lbl: r === "7d" ? "sem. pasada" : "mes pasado", largo: r === "7d" ? "los 7 días anteriores" : "los 30 días anteriores" };
+    const dias = Math.round((rangeEnd(r) - ini) / DIA);
+    return { ini: ini - dias * DIA, fin: ini - 1, lbl: "antes", largo: "el periodo anterior" };
+  }
+  function renderDeltas() {
+    const pb = prevBounds();
+    const act = agg(state.events.filter(inRange));
+    const prev = pb ? agg(state.events.filter(e => e.ts >= pb.ini && e.ts <= pb.fin)) : null;
+    TILES.forEach(([id, k, subirEsBueno]) => {
+      const el = document.getElementById("dl_" + id);
+      if (!prev) { el.textContent = ""; el.className = "delta"; return; }
+      const a = act[k], b = prev[k];
+      if (!a && !b) { el.textContent = ""; el.className = "delta"; return; }
+      const d = b ? Math.round((a - b) / b * 100) : null;
+      const sube = a > b, igual = a === b;
+      const bueno = igual ? null : (sube === subirEsBueno);
+      el.className = "delta " + (bueno === null ? "eq" : bueno ? "up" : "down");
+      el.textContent = (igual ? "= " : sube ? "▲ " : "▼ ") + (d === null ? "nuevo" : Math.abs(d) + "%") + " vs " + pb.lbl;
+      el.title = "Antes: " + b + " en " + pb.largo + " · ahora: " + a;
+    });
+  }
+
+  /* --- 3) mapa de horas --- */
+  const DIAS = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"];
+  function renderHeat() {
+    const usarTodo = sel.range === "hoy";
+    const base = usarTodo ? state.events.filter(e => e.ts >= daysAgo(29).getTime()) : state.events.filter(inRange);
+    const evs = base.filter(e => esResp(e) && e.who !== "agente"); /* el agente contesta solo a cualquier hora: aquí solo personas */
+    const m = Array.from({ length: 7 }, () => Array(24).fill(0));
+    let max = 0, tot = 0;
+    evs.forEach(e => { const d = new Date(e.ts); const dd = (d.getDay() + 6) % 7, h = d.getHours(); m[dd][h] += e.cantidad; tot += e.cantidad; });
+    m.forEach(f => f.forEach(v => { if (v > max) max = v; }));
+    let h0 = 8, h1 = 21;
+    m.forEach(f => f.forEach((v, h) => { if (v) { h0 = Math.min(h0, h); h1 = Math.max(h1, h); } }));
+    document.getElementById("heatSub").textContent = (usarTodo ? "Últimos 30 días" : "Periodo elegido") +
+      " · respuestas del equipo (sin el agente) según la hora en que se registraron" + (tot ? "" : " · sin datos");
+    let top = null; m.forEach((f, d) => f.forEach((v, h) => { if (v && (!top || v > top.v)) top = { v, d, h }; }));
+    let html = '<div class="hm-row hm-head"><span></span>';
+    for (let h = h0; h <= h1; h++) html += `<span>${h}</span>`;
+    html += "</div>";
+    m.forEach((f, d) => {
+      html += `<div class="hm-row"><span class="hm-day">${DIAS[d]}</span>`;
+      for (let h = h0; h <= h1; h++) {
+        const v = f[h], a = max ? v / max : 0;
+        html += `<span class="hm-cell${v ? "" : " zero"}" style="--a:${(0.1 + a * 0.9).toFixed(2)}" title="${DIAS[d]} ${h}:00 – ${h}:59 · ${v} respuestas"></span>`;
+      }
+      html += "</div>";
+    });
+    if (top) html += `<div class="hm-top">🔥 Hora más fuerte: <b>${DIAS[top.d]} de ${top.h}:00 a ${top.h + 1}:00</b> (${top.v} respuestas)</div>`;
+    html += `<div class="hm-note">Ojo: lo que se registra con fecha de otro día (botón "Ayer" o calendario) se guarda a las 12:00, por eso esa hora puede verse más alta.</div>`;
+    document.getElementById("heatGrid").innerHTML = html;
+  }
+
+  const base = renderAll;
+  renderAll = function () { base.apply(this, arguments); try { renderAlerta(); renderDeltas(); renderHeat(); } catch (e) { console.error(e); } };
+  renderAll();
 })();
 </script>
 </body>
