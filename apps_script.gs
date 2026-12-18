@@ -46,11 +46,20 @@ function sheetNameFor(interfaz) {
   return SHEET_BY_INTERFAZ[interfaz] || SHEET_BY_INTERFAZ.equilibrio;
 }
 
-function doGet(e) { return json({ ok: false, error: "login" }); }
+function doGet(e) {
+  /* alta del webhook de Meta: Meta llama con hub.mode=subscribe y espera de vuelta hub.challenge (agente_responding.gs) */
+  if (e && e.parameter && e.parameter["hub.mode"]) return webhookVerificacion_(e);
+  return json({ ok: false, error: "login" });
+}
 
 function doPost(e) {
   var d = {};
   try { d = JSON.parse(e.postData.contents || "{}"); } catch (err) {}
+  /* aviso de Meta (webhook de comentarios): solo se apunta en agente_avisos; la siguiente vuelta del agente lo atiende */
+  if (d.object && d.entry) {
+    try { recibirWebhook_(d); } catch (err) { Logger.log("webhook: " + err.message); }
+    return ContentService.createTextOutput("ok");
+  }
   return handle(d);
 }
 

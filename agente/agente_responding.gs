@@ -127,6 +127,8 @@ function revisarTodo_(simulacion) {
         var base = { a: a, tok: tok, inicio: inicio, hechos: hechos, ctx: ctx };
         /* cada paso va por separado: si Meta falla en uno (p. ej. la bandeja de Instagram), los demás siguen */
         var pasos = [];
+        /* primero lo que Meta avisó por webhook (comentarios en copias de anuncios que las listas no traen) */
+        pasos.push(["avisos de Meta", function () { avisos_(base); }]);
         if (a.redes.facebook) {
           pasos.push(["comentarios de Facebook", function () { comentariosFacebook_(base); }]);
           pasos.push(["Messenger", function () { mensajes_(base, "messenger"); }]);
@@ -1022,6 +1024,145 @@ function contestarCola_(t0) {
         "El agente terminó de contestar los comentarios atrasados. Revisa la pestaña " + HOJA_COLA + " y " + HOJA_LOG + ".");
     } catch (e) {}
   }
+}
+
+/* ============================================================
+ * 9b) AVISOS DE META (webhook): cada comentario nuevo llega al instante
+ * ------------------------------------------------------------
+ * Los anuncios de dos formatos (9:16 para Reels/Historias + 4:5 para feed, asset_feed_spec) generan una copia
+ * para Reels que ninguna lista de la API trae (ni ads_posts, ni videos, ni advideos): los comentarios hechos ahí
+ * no aparecen en ninguna vuelta. Con el webhook, Meta manda el aviso al web app (doPost en Código.gs), aquí se
+ * apunta en la pestaña agente_avisos y la siguiente vuelta de revisar() lo atiende antes que nada.
+ * Alta (una sola vez): correr configurarWebhook() (da la URL y la clave), darlas de alta en
+ * developers.facebook.com → la app → Webhooks → Página → feed (e Instagram → comments), y correr suscribirPaginas().
+ * ============================================================ */
+var HOJA_AVISOS = "agente_avisos";
+
+function hojaAvisos_() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sh = ss.getSheetByName(HOJA_AVISOS);
+  if (!sh) {
+    sh = ss.insertSheet(HOJA_AVISOS);
+    sh.appendRow(["fecha", "cuenta", "red", "item_id", "post_id", "autor", "texto", "estado"]);
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+
+/** Paso 1 del alta: crea la clave de verificación y muestra en el registro la URL y la clave que pide Meta. */
+function configurarWebhook() {
+  var p = PropertiesService.getScriptProperties();
+  var clave = p.getProperty("WEBHOOK_VERIFY");
+  if (!clave) { clave = Utilities.getUuid().replace(/-/g, ""); p.setProperty("WEBHOOK_VERIFY", clave); }
+  hojaAvisos_();
+  Logger.log("URL del webhook (callback): " + ScriptApp.getService().getUrl());
+  Logger.log("Clave de verificación: " + clave);
+}
+
+/** Paso 2 del alta (después de dar de alta la URL en la app de Meta): suscribe cada página a los avisos del feed. */
+function suscribirPaginas() {
+  AGENTES.filter(function (a) { return a.activo; }).forEach(function (a) {
+    var r = graphPost_(a.pageId + "/subscribed_apps", { subscribed_fields: "feed" }, tokenDePagina_(a));
+    Logger.log(a.nombre + ": " + JSON.stringify(r));
+  });
+}
+
+/** Lo llama doGet (Código.gs) cuando Meta verifica la URL del webhook. */
+function webhookVerificacion_(e) {
+  var p = (e && e.parameter) || {};
+  var clave = PropertiesService.getScriptProperties().getProperty("WEBHOOK_VERIFY");
+  if (p["hub.mode"] === "subscribe" && clave && p["hub.verify_token"] === clave) {
+    return ContentService.createTextOutput(String(p["hub.challenge"] || ""));
+  }
+  return ContentService.createTextOutput("no");
+}
+
+/** Lo llama doPost (Código.gs) con cada aviso de Meta. Solo apunta el comentario; no contesta aquí
+ *  (Meta espera respuesta en segundos y la decisión de Claude tarda más). El agente vuelve a leer el
+ *  comentario en Meta antes de atenderlo, así que un aviso falso no puede hacerle publicar nada. */
+function recibirWebhook_(d) {
+  var filas = [], ahora = new Date();
+  (d.entry || []).forEach(function (en) {
+    (en.changes || []).forEach(function (ch) {
+      var v = ch.value || {};
+      if (d.object === "page" && ch.field === "feed") {
+        if (v.item !== "comment" || v.verb !== "add" || !v.comment_id) return;
+        var a = AGENTES.filter(function (x) { return x.pageId === String(en.id); })[0];
+        if (!a) return;
+        var propio = v.from && String(v.from.id) === a.pageId;
+        filas.push([ahora, a.id, "facebook", String(v.comment_id), String(v.post_id || ""),
+                    v.from ? String(v.from.name || "") : "", String(v.message || "").slice(0, 500), propio ? "propio" : "pendiente"]);
+      } else if (d.object === "instagram" && ch.field === "comments") {
+        if (!v.id) return;
+        var a2 = AGENTES.filter(function (x) { return x.igId === String(en.id); })[0];
+        if (!a2) return;
+        var propio2 = v.from && String(v.from.id) === a2.igId;
+        filas.push([ahora, a2.id, "instagram", String(v.id), v.media ? String(v.media.id) : "",
+                    v.from ? "@" + String(v.from.username || "") : "", String(v.text || "").slice(0, 500), propio2 ? "propio" : "pendiente"]);
+      }
+    });
+  });
+  if (!filas.length) return;
+  var sh = hojaAvisos_();
+  sh.getRange(sh.getLastRow() + 1, 1, filas.length, filas[0].length).setValues(filas);
+}
+
+/** Paso de la vuelta: atiende los avisos pendientes de esta cuenta (vuelve a leer cada comentario en Meta). */
+function avisos_(b) {
+  var sh = hojaAvisos_();
+  var n = sh.getLastRow();
+  if (n < 2) return;
+  var desde = Math.max(2, n - 500);
+  var vals = sh.getRange(desde, 1, n - desde + 1, 8).getValues();
+  var igUser = null;
+  vals.forEach(function (r, i) {
+    if (r[7] !== "pendiente" || r[1] !== b.a.id) return;
+    if (!hayTiempo_(b.ctx)) return;
+    var fila = desde + i, id = String(r[3]), red = r[2], postId = r[4] ? String(r[4]) : "";
+    var poner = function (estado) { if (!b.ctx.simulacion) sh.getRange(fila, 8).setValue(estado); };
+    if (b.hechos[id]) { poner("ya atendido"); return; }
+    try {
+      if (red === "instagram") {
+        if (!igUser) igUser = graphGet_(b.a.igId, { fields: "username" }, b.tok).username;
+        var ci = graphGet_(id, { fields: "id,text,username,timestamp,replies{username,text}" }, b.tok);
+        if (ci.username === igUser) { poner("propio"); return; }
+        if (Date.parse(ci.timestamp) < b.inicio) { poner("fuera de fecha"); return; }
+        var resp = ((ci.replies && ci.replies.data) || []).filter(function (x) { return x.username === igUser; })[0];
+        if (resp) { if (!b.ctx.simulacion) aprenderDelEquipo_(b.a, "instagram", ci.id, ci.text, resp.text); marcar_(b, ci.id); poner("ya atendido"); return; }
+        if (!ci.text) { poner("sin texto"); return; }
+        var m = null;
+        try { if (postId) m = graphGet_(postId, { fields: "caption,permalink" }, b.tok); } catch (e) {}
+        atender_(b, {
+          red: "instagram", tipo: "comentario", itemId: ci.id, fecha: ci.timestamp, autor: "@" + ci.username, texto: ci.text,
+          contexto: m && m.caption ? "Publicación: " + m.caption.slice(0, 400) : "",
+          link: (m && m.permalink) || enlace_(b.a, "instagram", "comentario", ci.id),
+          publicar: function (respuesta) { return graphPost_(ci.id + "/replies", { message: respuesta }, b.tok); }
+        });
+      } else {
+        var c = graphGet_(id, { fields: "id,message,created_time,from,attachment,permalink_url,comments.limit(25){from,message}" }, b.tok);
+        if (c.from && c.from.id === b.a.pageId) { poner("propio"); return; }
+        if (Date.parse(c.created_time) < b.inicio) { poner("fuera de fecha"); return; }
+        var delEquipo = ((c.comments && c.comments.data) || []).filter(function (x) { return x.from && x.from.id === b.a.pageId; })[0];
+        if (delEquipo) { if (!b.ctx.simulacion) aprenderDelEquipo_(b.a, "facebook", c.id, c.message, delEquipo.message); marcar_(b, c.id); poner("ya atendido"); return; }
+        var texto = c.message || (c.attachment ? "[comentó con una imagen o sticker]" : "");
+        if (!texto) { poner("sin texto"); return; }
+        var post = null;
+        try { if (postId) post = graphGet_(postId, { fields: "message" }, b.tok); } catch (e) {}
+        atender_(b, {
+          red: "facebook", tipo: "comentario", itemId: c.id, fecha: c.created_time, autor: c.from ? c.from.name : "", texto: texto,
+          contexto: post && post.message ? "Publicación: " + post.message.slice(0, 400) : "",
+          link: c.permalink_url || enlace_(b.a, "facebook", "comentario", c.id),
+          publicar: function (respuesta) { return graphPost_(c.id + "/comments", { message: respuesta }, b.tok); }
+        });
+      }
+      poner(b.hechos[id] ? "hecho" : "pendiente");
+    } catch (e) {
+      /* comentario borrado o sin permiso: no insistir; lo demás se reintenta en la próxima vuelta */
+      var sinRemedio = /does not exist|Unsupported get|permission|nonexisting/i.test(String(e.message));
+      poner(sinRemedio ? "no disponible: " + String(e.message).slice(0, 80) : "pendiente");
+      Logger.log("aviso " + id + ": " + e.message);
+    }
+  });
 }
 
 /** Sigue un link de paginación de Meta (trae su propio token; se reemplaza por el de la página). */
