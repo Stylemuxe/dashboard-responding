@@ -78,6 +78,30 @@ Luego vuelve a correr `activar`.
 - La pestaña `agente_aprendizaje` del Sheet es la memoria del agente: filas de tipo `regla` (obligatorias) o `ejemplo` (respuestas ideales). Pon `NO` en la columna `activo` para apagar una sin borrarla.
 - Aprende solo de dos fuentes: las respuestas que el equipo escribe a mano en los comentarios, y las correcciones que se escriben en la columna `correccion` de `agente_log`. Si la corrección empieza con `regla:`, se guarda como regla.
 
+## Avisos de Meta (webhook): comentarios que las listas no traen
+
+Los anuncios de dos formatos (video 9:16 para Reels/Historias + 4:5 para feed, los que sube
+`pauta-sucursal/scripts/meta/armar_campana.py`) generan una **copia para Reels** que ninguna lista de la
+API muestra (ni `ads_posts`, ni `videos`, ni `advideos`). Los comentarios hechos ahí no aparecían en ninguna
+vuelta; Business Suite sí los muestra (hilo "FB_AD_POST" con enlace `/reel/<video>/`). Caso detectado el
+17-dic-2026 en "AJUSCO AD5 OFERTA PRIMERO - 9 DIC".
+
+Solución (activa desde el 17-dic-2026): Meta **avisa cada comentario nuevo** al web app del dashboard
+(`doPost` en `Código.gs` / `apps_script.gs`), el agente lo apunta en la pestaña `agente_avisos` y la
+siguiente vuelta de `revisar()` lo atiende **antes que nada**, volviendo a leer el comentario en Meta
+(un aviso falso no puede hacerle publicar nada). Cubre Facebook (campo `feed`) e Instagram (campo `comments`).
+
+Alta, si hubiera que repetirla:
+1. En Apps Script corre `configurarWebhook()`: imprime la URL `/exec` y la clave de verificación
+   (propiedad `WEBHOOK_VERIFY`). Tras cualquier cambio en `Código.gs`, publica **Nueva versión** de la
+   implementación web (la URL no cambia).
+2. En developers.facebook.com → app **Claude Fabian** (828564366504719) → Webhooks: en **Page** y en
+   **Instagram** pega la URL y la clave, "Verificar y guardar", y activa `feed` (Page) y `comments` (Instagram).
+3. Corre `suscribirPaginas()` (o `POST /<pageId>/subscribed_apps?subscribed_fields=feed` con el token de página).
+
+Estados en `agente_avisos`: `pendiente` (por atender), `hecho`, `ya atendido`, `propio` (lo escribió la
+página), `fuera de fecha`, `sin texto`, `no disponible: …` (borrado o sin permiso).
+
 ## Comentarios atrasados
 
 - `ponerAlCorriente()` junta los comentarios sin respuesta de los últimos 365 días (propiedad `ATRASO_DIAS`) y contesta 20 cada 5 minutos, del más nuevo al más viejo. Avance en la pestaña `agente_cola`. Se apaga sola al terminar y manda un correo. Para pararla: `detenerAtrasados()`.
