@@ -89,18 +89,24 @@ vuelta; Business Suite sí los muestra (hilo "FB_AD_POST" con enlace `/reel/<vid
 Solución (activa desde el 17-dic-2026): Meta **avisa cada comentario nuevo** al web app del dashboard
 (`doPost` en `Código.gs` / `apps_script.gs`), el agente lo apunta en la pestaña `agente_avisos` y la
 siguiente vuelta de `revisar()` lo atiende **antes que nada**, volviendo a leer el comentario en Meta
-(un aviso falso no puede hacerle publicar nada). Cubre Facebook (campo `feed`) e Instagram (campo `comments`).
+(un aviso falso no puede hacerle publicar nada). Cubre Facebook (campo `feed`), comentarios de Instagram
+(campo `comments`) y, desde el 21-dic-2026, **mensajes directos de Instagram** (campo `messages`): la bandeja de
+Instagram de la página principal no se puede leer por la API (Meta corta la consulta con "reduce the amount of
+data" / Timeout), así que esos avisos son la única vía; se apuntan con red `instagram_dm` y el agente contesta por
+el Send API, usando la conversación si Meta la deja leer o los avisos previos de esa persona como hilo.
 
 Alta, si hubiera que repetirla:
 1. En Apps Script corre `configurarWebhook()`: imprime la URL `/exec` y la clave de verificación
    (propiedad `WEBHOOK_VERIFY`). Tras cualquier cambio en `Código.gs`, publica **Nueva versión** de la
    implementación web (la URL no cambia).
 2. En developers.facebook.com → app **Claude Fabian** (828564366504719) → Webhooks: en **Page** y en
-   **Instagram** pega la URL y la clave, "Verificar y guardar", y activa `feed` (Page) y `comments` (Instagram).
-3. Corre `suscribirPaginas()` (o `POST /<pageId>/subscribed_apps?subscribed_fields=feed` con el token de página).
+   **Instagram** pega la URL y la clave, "Verificar y guardar", y activa `feed` (Page) y `comments` + `messages` (Instagram).
+3. Corre `suscribirPaginas()` (o `POST /<pageId>/subscribed_apps?subscribed_fields=feed,messages` con el token de página).
+4. Cualquier cambio en `recibirWebhook_` o `doPost` corre con la **versión publicada** del web app: publica
+   "Versión nueva" en Gestionar implementaciones (la URL no cambia).
 
 Estados en `agente_avisos`: `pendiente` (por atender), `hecho`, `ya atendido`, `propio` (lo escribió la
-página), `fuera de fecha`, `sin texto`, `no disponible: …` (borrado o sin permiso).
+página), `fuera de fecha`, `fuera de ventana` (mensaje de más de 23 h: Meta ya no deja contestarlo), `sin texto`, `no disponible: …` (borrado o sin permiso).
 
 ## Comentarios atrasados
 
