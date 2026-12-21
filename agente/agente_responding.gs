@@ -1124,7 +1124,18 @@ function avisos_(b) {
     try {
       if (red === "instagram") {
         if (!igUser) igUser = graphGet_(b.a.igId, { fields: "username" }, b.tok).username;
-        var ci = graphGet_(id, { fields: "id,text,username,timestamp,replies{username,text}" }, b.tok);
+        var ci;
+        try {
+          ci = graphGet_(id, { fields: "id,text,username,timestamp,replies{username,text}" }, b.tok);
+        } catch (e1) {
+          if (!/top-level/i.test(String(e1.message))) throw e1;
+          /* respuesta dentro de un hilo: Meta no da "replies" ahí; se contesta en el hilo del comentario padre
+             y cuenta como atendida si la página ya respondió en ese hilo después de ella */
+          ci = graphGet_(id, { fields: "id,text,username,timestamp,parent_id" }, b.tok);
+          var padre = graphGet_(ci.parent_id, { fields: "replies{username,text,timestamp}" }, b.tok);
+          ci.replies = { data: ((padre.replies && padre.replies.data) || []).filter(function (x) { return x.timestamp > ci.timestamp; }) };
+          ci.hilo = ci.parent_id;
+        }
         if (ci.username === igUser) { poner("propio"); return; }
         if (Date.parse(ci.timestamp) < b.inicio) { poner("fuera de fecha"); return; }
         var resp = ((ci.replies && ci.replies.data) || []).filter(function (x) { return x.username === igUser; })[0];
@@ -1136,7 +1147,11 @@ function avisos_(b) {
           red: "instagram", tipo: "comentario", itemId: ci.id, fecha: ci.timestamp, autor: "@" + ci.username, texto: ci.text,
           contexto: m && m.caption ? "Publicación: " + m.caption.slice(0, 400) : "",
           link: (m && m.permalink) || enlace_(b.a, "instagram", "comentario", ci.id),
-          publicar: function (respuesta) { return graphPost_(ci.id + "/replies", { message: respuesta }, b.tok); }
+          publicar: function (respuesta) {
+            return ci.hilo
+              ? graphPost_(ci.hilo + "/replies", { message: "@" + ci.username + " " + respuesta }, b.tok)
+              : graphPost_(ci.id + "/replies", { message: respuesta }, b.tok);
+          }
         });
       } else {
         var c = graphGet_(id, { fields: "id,message,created_time,from,attachment,permalink_url,comments.limit(25){from,message}" }, b.tok);
