@@ -1062,7 +1062,7 @@ function configurarWebhook() {
 /** Paso 2 del alta (después de dar de alta la URL en la app de Meta): suscribe cada página a los avisos del feed. */
 function suscribirPaginas() {
   AGENTES.filter(function (a) { return a.activo; }).forEach(function (a) {
-    var r = graphPost_(a.pageId + "/subscribed_apps", { subscribed_fields: "feed" }, tokenDePagina_(a));
+    var r = graphPost_(a.pageId + "/subscribed_apps", { subscribed_fields: "feed,messages" }, tokenDePagina_(a));
     Logger.log(a.nombre + ": " + JSON.stringify(r));
   });
 }
@@ -1083,6 +1083,17 @@ function webhookVerificacion_(e) {
 function recibirWebhook_(d) {
   var filas = [], ahora = new Date();
   (d.entry || []).forEach(function (en) {
+    /* mensajes directos de Instagram (campo "messages"): la bandeja de IG de la página principal no se puede
+       leer por la API (Meta corta la consulta), así que estos avisos son la única vía para atenderlos */
+    if (d.object === "instagram") (en.messaging || []).forEach(function (m) {
+      var msg = m.message || {};
+      if (!msg.mid || msg.is_echo || !m.sender || !m.sender.id) return;
+      var a3 = AGENTES.filter(function (x) { return x.igId === String(en.id); })[0];
+      if (!a3 || String(m.sender.id) === a3.igId) return;
+      var txt = msg.text || (msg.attachments && msg.attachments.length ? "[envió un archivo o imagen]" : "");
+      if (!txt) return;
+      filas.push([ahora, a3.id, "instagram_dm", String(msg.mid), String(m.sender.id), "", String(txt).slice(0, 500), "pendiente"]);
+    });
     (en.changes || []).forEach(function (ch) {
       var v = ch.value || {};
       if (d.object === "page" && ch.field === "feed") {
@@ -1122,7 +1133,40 @@ function avisos_(b) {
     var poner = function (estado) { if (!b.ctx.simulacion) sh.getRange(fila, 8).setValue(estado); };
     if (b.hechos[id]) { poner("ya atendido"); return; }
     try {
-      if (red === "instagram") {
+      if (red === "instagram_dm") {
+        /* postId trae el id de la persona (IGSID). Si Meta deja leer esa conversación se usa como contexto y
+           para saber si alguien del equipo ya contestó; si no, se arma el hilo con los avisos previos de esa persona */
+        var igsid = postId;
+        if (Date.now() - new Date(r[0]).getTime() > VENTANA_MENSAJES_HORAS * 3600 * 1000) { poner("fuera de ventana"); return; }
+        var msgs = null;
+        try {
+          var cv = graphGet_(b.a.pageId + "/conversations", { platform: "instagram", user_id: igsid,
+            fields: "messages.limit(6){id,message,from,created_time,attachments.limit(1){mime_type}}" }, b.tok);
+          msgs = cv.data && cv.data[0] && cv.data[0].messages ? cv.data[0].messages.data : null;
+        } catch (e) { msgs = null; }
+        var historial;
+        if (msgs && msgs.length) {
+          if (msgs[0].from && msgs[0].from.id === b.a.igId) { marcar_(b, id); poner("ya atendido"); return; }
+          historial = msgs.slice().reverse().map(function (m) {
+            return (m.from && m.from.id === b.a.igId ? "Equilibrio Total" : "Persona") + ": " + (m.message || "[envió un archivo o imagen]");
+          }).join("\n");
+        } else {
+          var previos = vals.slice(0, i).filter(function (x) { return x[2] === "instagram_dm" && String(x[4]) === igsid; }).slice(-5);
+          historial = previos.map(function (x) { return "Persona: " + x[6]; }).concat(["Persona: " + r[6]]).join("\n");
+        }
+        var quien = "";
+        try { var pf = graphGet_(igsid, { fields: "name,username" }, b.tok); quien = pf.username ? "@" + pf.username : (pf.name || ""); } catch (e) {}
+        atender_(b, {
+          red: "instagram", tipo: "mensaje", itemId: id, fecha: new Date(r[0]).toISOString(), autor: quien, texto: String(r[6]),
+          contexto: "Conversación hasta ahora (lo último es lo que hay que contestar):\n" + historial,
+          link: enlace_(b.a, "instagram", "mensaje", id),
+          publicar: function (respuesta) {
+            return graphPost_(b.a.pageId + "/messages", {
+              recipient: JSON.stringify({ id: igsid }), messaging_type: "RESPONSE", message: JSON.stringify({ text: respuesta })
+            }, b.tok);
+          }
+        });
+      } else if (red === "instagram") {
         if (!igUser) igUser = graphGet_(b.a.igId, { fields: "username" }, b.tok).username;
         var ci;
         try {
