@@ -2137,7 +2137,11 @@ function wireDate(rowId, inputId, warnId) {
   const row = document.getElementById(rowId);
   input.value = todayKey();
   input.max = todayKey();
+  let diaCarga = todayKey();
   function refresh() {
+    /* si la página quedó abierta varios días, el calendario no debe quedarse topado en el día en que se abrió */
+    input.max = todayKey();
+    if (diaCarga !== todayKey()) { if (input.value === diaCarga) input.value = todayKey(); diaCarga = todayKey(); }
     if (input.value > todayKey() || !input.value) input.value = todayKey();
     const isToday = input.value === todayKey();
     const isYesterday = input.value === dayKey(daysAgo(1).getTime());
