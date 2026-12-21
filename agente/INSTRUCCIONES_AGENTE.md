@@ -108,6 +108,26 @@ Alta, si hubiera que repetirla:
 Estados en `agente_avisos`: `pendiente` (por atender), `hecho`, `ya atendido`, `propio` (lo escribió la
 página), `fuera de fecha`, `fuera de ventana` (mensaje de más de 23 h: Meta ya no deja contestarlo), `sin texto`, `no disponible: …` (borrado o sin permiso).
 
+## TikTok: comentarios de anuncios
+
+Solo los comentarios de **primer nivel en anuncios** de la cuenta publicitaria **Equilibrio Total0911**
+(`7277654909682565121`). TikTok no deja leer comentarios orgánicos ni mensajes por esta vía, y guarda los comentarios 90 días.
+
+- App de desarrollador: **"Agente Responding ETH"** en https://business-api.tiktok.com/portal/apps
+  (cuenta de TikTok for Business del Chrome laboral). Permisos: Ad comments (todo), Ad account information, Read ads.
+  Redirect URL = la URL `/exec` del web app. El perfil de desarrollador tarda hasta 3 días en aprobarse.
+- Alta, cuando TikTok apruebe la app:
+  1. Propiedades del script: `TIKTOK_APP_ID` (App ID) y `TIKTOK_SECRET` (Secret), de My Apps → App Detail.
+     El Secret se copia y se pega directo en Apps Script; no se escribe en el chat ni en archivos.
+  2. Publicar **Versión nueva** del web app (doGet recibe el regreso de TikTok).
+  3. Correr `enlaceTikTok()`, abrir el enlace del registro de ejecución y autorizar la cuenta publicitaria.
+     Al volver, el web app cambia el código por el token y lo guarda solo en `TIKTOK_TOKEN`. Desde ese momento
+     (`INICIO_tiktok`) contesta lo nuevo; lo anterior no.
+- Cada vuelta lee los grupos de anuncios (`/ad/get/`, 1 h en caché) y los comentarios de los últimos 7 días
+  (`/comment/list/`), contesta con `/comment/post/` usando la misma identidad del anuncio y oculta quejas, groserías
+  y spam con `/comment/status/update/`. Respuestas de máximo 150 caracteres (si no cabe, va una versión corta con el WhatsApp).
+- En `agente_log` y en el dashboard salen con red `tiktok`, en la cuenta Equilibrio Total.
+
 ## Comentarios atrasados
 
 - `ponerAlCorriente()` junta los comentarios sin respuesta de los últimos 365 días (propiedad `ATRASO_DIAS`) y contesta 20 cada 5 minutos, del más nuevo al más viejo. Avance en la pestaña `agente_cola`. Se apaga sola al terminar y manda un correo. Para pararla: `detenerAtrasados()`.

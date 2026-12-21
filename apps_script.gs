@@ -49,6 +49,8 @@ function sheetNameFor(interfaz) {
 function doGet(e) {
   /* alta del webhook de Meta: Meta llama con hub.mode=subscribe y espera de vuelta hub.challenge (agente_responding.gs) */
   if (e && e.parameter && e.parameter["hub.mode"]) return webhookVerificacion_(e);
+  /* alta de TikTok: TikTok regresa aquí con ?auth_code=…&state=… después de autorizar la cuenta publicitaria */
+  if (e && e.parameter && e.parameter.auth_code) return autorizarTikTok_(e);
   return json({ ok: false, error: "login" });
 }
 
