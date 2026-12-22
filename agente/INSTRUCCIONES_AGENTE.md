@@ -131,11 +131,20 @@ Solo los comentarios de **primer nivel en anuncios** de la cuenta publicitaria *
   (`/comment/list/`), contesta con `/comment/post/` usando la misma identidad del anuncio y oculta quejas, groserías
   y spam con `/comment/status/update/`. Respuestas de máximo 150 caracteres (si no cabe, va una versión corta con el WhatsApp).
 - En `agente_log` y en el dashboard salen con red `tiktok`, en la cuenta Equilibrio Total.
+- Atrasados de TikTok: propiedad `TIKTOK_DIAS` (hasta 90) y `INICIO_tiktok` hacia atrás. Lee en tramos de 30 días
+  con todas las páginas; cuando una vuelta completa ya no encuentra nada, `TIKTOK_DIAS` se borra sola y vuelve a 7 días.
 
 ## Comentarios atrasados
 
 - `ponerAlCorriente()` junta los comentarios sin respuesta de los últimos 365 días (propiedad `ATRASO_DIAS`) y contesta 20 cada 5 minutos, del más nuevo al más viejo. Avance en la pestaña `agente_cola`. Se apaga sola al terminar y manda un correo. Para pararla: `detenerAtrasados()`.
 - Si el comentario tiene más de 7 días, la respuesta empieza con una disculpa por la demora.
+- Cada respuesta guarda cuándo se escribió el comentario: columna O (`fecha_comentario`) de `agente_log` y `"d"` en el
+  registro del dashboard. Lo contestado con **más de 7 días de retraso** es un *atrasado*: el dashboard lo saca de
+  Respondidos, de la tasa de llegada, de negativos y de las gráficas del periodo, y lo muestra en Gráficas →
+  "🕰️ Comentarios atrasados contestados por el agente" (por mes en que se escribió, cuenta y red) y en Historial → 🕰️ Atrasados.
+  El CSV trae `fecha_del_comentario` y `atrasado`.
+- `fechasDeComentarios()` (una sola vez, ya corrida el 22-dic-2026) rellenó esas fechas en lo contestado antes de este cambio:
+  desde `agente_cola` o preguntando a Meta; los comentarios que Meta ya no encuentra quedan como "sin fecha".
 
 ## Quejas
 
