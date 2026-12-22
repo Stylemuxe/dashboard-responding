@@ -131,6 +131,10 @@ Solo los comentarios de **primer nivel en anuncios** de la cuenta publicitaria *
   (`/comment/list/`), contesta con `/comment/post/` usando la misma identidad del anuncio y oculta quejas, groserías
   y spam con `/comment/status/update/`. Respuestas de máximo 150 caracteres (si no cabe, va una versión corta con el WhatsApp).
 - En `agente_log` y en el dashboard salen con red `tiktok`, en la cuenta Equilibrio Total.
+- Comentarios cuyo anuncio ya no existe (TikTok los devuelve con `ad_id` 0): la API rechaza la respuesta
+  ("52404 Internal error"). El agente no los manda a Claude; los anota en `agente_log` como `sin_anuncio` con el enlace
+  del video para contestarlos a mano en la app. Un anuncio pausado o con la campaña apagada sí se puede contestar.
+- `diagnosticoTikTok()` (solo lectura): cada comentario de los últimos 90 días con su anuncio, estado, identidad y qué pasó.
 - Atrasados de TikTok: propiedad `TIKTOK_DIAS` (hasta 90) y `INICIO_tiktok` hacia atrás. Lee en tramos de 30 días
   con todas las páginas; cuando una vuelta completa ya no encuentra nada, `TIKTOK_DIAS` se borra sola y vuelve a 7 días.
 

@@ -1399,6 +1399,16 @@ function tiktok_(b) {
       var fecha = tiktokFecha_(c.create_time);
       if (Date.parse(fecha) < inicio) return;
       if (!c.content) return;
+      /* sin anuncio (ad_id 0: el anuncio ya no existe en la cuenta) TikTok rechaza la respuesta con 52404:
+         no se gasta en Claude; se anota una vez para contestarlo a mano en la app */
+      if (!Number(c.ad_id)) {
+        b.hechos[c.comment_id] = true;
+        if (!b.ctx.simulacion) log_(b.a, {
+          red: "tiktok", tipo: "comentario", itemId: c.comment_id, fecha: fecha, autor: c.user_name ? "@" + c.user_name : "",
+          texto: c.content
+        }, null, "sin_anuncio: TikTok ya no lo liga a un anuncio; contestar a mano en https://www.tiktok.com/@equilibriototalmx/video/" + c.tiktok_item_id);
+        return;
+      }
       pendientes++;
       atender_(tt, {
         red: "tiktok", tipo: "comentario", itemId: c.comment_id, fecha: fecha,
@@ -1578,6 +1588,43 @@ function fechasDeComentarios() {
     lock.releaseLock();
   }
   Logger.log("Registros del dashboard con fecha del comentario: " + cambiadas + (sinTiempo ? "" : " · ✅ listo"));
+}
+
+/** Diagnóstico de solo lectura: por cada comentario de TikTok de la ventana, su anuncio (estado), la identidad
+ *  y lo que pasó en agente_log. Sirve para ver por qué TikTok rechaza algunas respuestas. No contesta nada. */
+function diagnosticoTikTok() {
+  var tok = PropertiesService.getScriptProperties().getProperty("TIKTOK_TOKEN");
+  var a = AGENTES.filter(function (x) { return x.tiktokAdvertiser; })[0], adv = a.tiktokAdvertiser;
+  var estadoLog = {};
+  hojaLog_().getDataRange().getValues().forEach(function (r) { if (r[2] === "tiktok" && r[4]) estadoLog[String(r[4])] = String(r[10]); });
+  var lista = [], vistos = {}, desde = Date.now() - 90 * 86400000;
+  tiktokGrupos_(adv, tok).forEach(function (g) {
+    tiktokComentarios_(adv, g, desde, tok).forEach(function (c) {
+      var k = c.comment_id + "|" + c.ad_id;
+      if (!vistos[k]) { vistos[k] = true; c._grupo = g; lista.push(c); }
+    });
+  });
+  var adIds = {};
+  lista.forEach(function (c) { adIds[c.ad_id] = true; });
+  var ads = {};
+  var ids = Object.keys(adIds);
+  for (var i = 0; i < ids.length; i += 50) {
+    var d = tiktokFetch_("get", "ad/get/", {
+      advertiser_id: adv, page: 1, page_size: 100,
+      filtering: { ad_ids: ids.slice(i, i + 50), primary_status: "STATUS_ALL" },
+      fields: ["ad_id", "ad_name", "operation_status", "secondary_status", "identity_type", "tiktok_item_id", "create_time", "modify_time"]
+    }, tok);
+    (d.list || []).forEach(function (ad) { ads[ad.ad_id] = ad; });
+  }
+  ids.forEach(function (id) {
+    var ad = ads[id] || {};
+    Logger.log("ANUNCIO " + id + " · " + (ad.ad_name || "¿?") + " · " + (ad.operation_status || "?") + " / " + (ad.secondary_status || "?") +
+      " · identidad del anuncio: " + (ad.identity_type || "?") + " · creado " + (ad.create_time || "?") + " · cambiado " + (ad.modify_time || "?"));
+  });
+  lista.forEach(function (c) {
+    Logger.log("  " + c.create_time + " · " + c.comment_id + " · grupo " + c._grupo + " · anuncio " + c.ad_id + " · video " + c.tiktok_item_id + " · " + c.identity_type +
+      " · " + c.comment_status + " · \"" + String(c.content).slice(0, 40) + "\" → " + (estadoLog[c.comment_id] || "sin intentar"));
+  });
 }
 
 /** TikTok corta a 150 caracteres: si la respuesta no cabe, se manda una versión corta con el WhatsApp. */
