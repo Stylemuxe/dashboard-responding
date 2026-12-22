@@ -424,6 +424,10 @@
     border-bottom: 1px solid var(--grid); font-size: 13px; animation: fadeUp .25s ease;
   }
   .hist-item:last-child { border-bottom: none; }
+  .hist-item .h-atr { font-size: 11.5px; color: var(--muted); margin-top: 4px; }
+  #tblAtrasados th, #tblAtrasados td { padding: 7px 10px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  #tblAtrasados td.num, #tblAtrasados th.num { text-align: right; }
+  #tblAtrasados tr.total td { font-weight: 700; }
   .hist-item .h-badge {
     font-size: 10.5px; font-weight: 800; padding: 3px 8px; border-radius: 999px;
     text-transform: uppercase; letter-spacing: 0.4px; flex-shrink: 0; color: #fff;
@@ -1452,6 +1456,15 @@
         <table id="tblDetalle"></table>
       </div>
     </div>
+
+    <div class="card" id="atrCard">
+      <h2>🕰️ Comentarios atrasados contestados por el agente</h2>
+      <div class="sub" id="atrSub">Comentarios que el agente contestó con más de 7 días de retraso, por el mes en que se escribieron.
+        No cuentan en Respondidos, en la tasa de llegada ni en las gráficas del periodo.</div>
+      <div class="tbl-scroll">
+        <table id="tblAtrasados"></table>
+      </div>
+    </div>
   </section>
 
   <!-- ============ HISTORIAL ============ -->
@@ -1469,6 +1482,7 @@
         <button data-t="" class="sel">Todo</button>
         <button data-t="contact">📞 Contact center</button>
         <button data-t="agente">🤖 Agente</button>
+        <button data-t="atrasado">🕰️ Atrasados</button>
         <button data-t="manual">✍️ Manual</button>
         <button data-t="queja">😠 Quejas</button>
       </div>
@@ -2313,6 +2327,7 @@ function agg(events) {
   REDES.forEach(r => out.porRed[r.id] = { resp: 0 });
   for (const ev of events) {
     if (ev.who === "servicios") continue; /* snapshots de Servicios/Campañas, no son respuestas ni leads */
+    if (esAtrasado(ev)) continue;       /* comentarios viejos puestos al corriente: van en su propio informe */
     if (ev.who === "contact") {
       if (ev.tipo === "agendada") out.age += ev.cantidad;
       else if (ev.tipo === "asistida") out.asi += ev.cantidad;
@@ -2411,6 +2426,7 @@ function renderAll() {
 
   renderLine(evs);
   renderTable(a);
+  renderAtrasados();
   renderHist();
   renderProgramas();
 }
@@ -2507,7 +2523,7 @@ function renderLine(evs) {
   for (const ev of evs) {
     const key = hourly ? new Date(ev.ts).getHours() : dayKey(ev.ts);
     const i = buckets.indexOf(key);
-    if (i < 0) continue;
+    if (i < 0 || esAtrasado(ev)) continue;
     if (ev.who === "contact") {
       if (ev.tipo === "agendada") agen[i] += ev.cantidad;
       else if (ev.tipo === "asistida") asis[i] += ev.cantidad;
@@ -2649,10 +2665,46 @@ function renderTable(a) {
     <td class="num">${tr}</td><td class="num">${tt}</td><td class="num">${tt > 0 ? "100%" : "—"}</td></tr></tbody>`;
 }
 
+/* --- informe de atrasados: por mes en que se escribió el comentario, por cuenta y red (todo, sin importar el periodo) --- */
+const MES_LBL = new Intl.DateTimeFormat("es-MX", { month: "long", year: "numeric" });
+function renderAtrasados() {
+  const t = document.getElementById("tblAtrasados"), sub = document.getElementById("atrSub");
+  if (!t) return;
+  const evs = state.events.filter(e => e.who === "agente" && esAtrasado(e));
+  const resp = evs.filter(e => !esNeg(e.tipo));
+  if (!resp.length) { t.innerHTML = '<tr><td><div class="empty">Sin comentarios atrasados</div></td></tr>'; return; }
+  const cols = [];
+  CUENTAS.forEach(c => REDES.forEach(r => { if (resp.some(e => e.cuenta === c.id && e.red === r.id)) cols.push({ c: c.id, r: r.id }); }));
+  const meses = {};
+  resp.forEach(e => {
+    const d = new Date(fechaComentario(e)), m = d.getFullYear() + "-" + pad(d.getMonth() + 1);
+    const row = meses[m] = meses[m] || { tot: 0, quejas: 0 };
+    const k = e.cuenta + "|" + e.red;
+    row[k] = (row[k] || 0) + e.cantidad; row.tot += e.cantidad;
+  });
+  evs.filter(e => esNeg(e.tipo)).forEach(e => {
+    const d = new Date(fechaComentario(e)), m = d.getFullYear() + "-" + pad(d.getMonth() + 1);
+    if (meses[m]) meses[m].quejas += e.cantidad;
+  });
+  const head = `<thead><tr><th>Mes del comentario</th>${cols.map(k => `<th class="num">${cuentaNombre(k.c)}<br><span style="font-weight:400">${redNombre(k.r)}</span></th>`).join("")}<th class="num">Total</th><th class="num">de ellos, quejas</th></tr></thead>`;
+  let body = "", tot = { tot: 0, quejas: 0 };
+  Object.keys(meses).sort().forEach(m => {
+    const r = meses[m], p = m.split("-").map(Number), nom = MES_LBL.format(new Date(p[0], p[1] - 1, 1));
+    body += `<tr><td>${nom.charAt(0).toUpperCase() + nom.slice(1)}</td>${cols.map(k => { const v = r[k.c + "|" + k.r] || 0; tot[k.c + "|" + k.r] = (tot[k.c + "|" + k.r] || 0) + v; return `<td class="num">${v || "—"}</td>`; }).join("")}<td class="num"><b>${r.tot}</b></td><td class="num">${r.quejas || "—"}</td></tr>`;
+    tot.tot += r.tot; tot.quejas += r.quejas;
+  });
+  body += `<tr class="total"><td>Total</td>${cols.map(k => `<td class="num">${tot[k.c + "|" + k.r] || 0}</td>`).join("")}<td class="num">${tot.tot}</td><td class="num">${tot.quejas}</td></tr>`;
+  t.innerHTML = head + "<tbody>" + body + "</tbody>";
+  const ini = Math.min(...resp.map(e => e.ts)), fin = Math.max(...resp.map(e => e.ts));
+  const f = ts => new Date(ts).toLocaleDateString("es-MX", { day: "numeric", month: "short", year: "numeric" });
+  sub.innerHTML = `<b>${tot.tot}</b> comentarios que el agente contestó con más de ${DIAS_ATRASO} días de retraso (entre el ${f(ini)} y el ${f(fin)}), por el mes en que se escribieron.
+    <b>No cuentan</b> en Respondidos, en la tasa de llegada ni en las gráficas del periodo; cada uno se ve en Historial → 🕰️ Atrasados.`;
+}
+
 /* --- feed de comentarios negativos con texto (periodo) --- */
 function renderNegFeed(evs) {
   const box = document.getElementById("negFeed");
-  const withText = evs.filter(e => esNeg(e.tipo) && e.texto).sort((a, b) => b.ts - a.ts).slice(0, 30);
+  const withText = evs.filter(e => esNeg(e.tipo) && e.texto && !esAtrasado(e)).sort((a, b) => b.ts - a.ts).slice(0, 30);
   if (!withText.length) { box.innerHTML = '<div class="empty">Sin comentarios con texto en este periodo</div>'; return; }
   box.innerHTML = "";
   for (const ev of withText) {
@@ -2679,6 +2731,21 @@ function agenteInfoQueja(ev) {
   const par = state.events.find(e => e.who === "agente" && !esNeg(e.tipo) && e.ts === ev.ts && e.cuenta === ev.cuenta && e.red === ev.red);
   return agenteInfo(par);
 }
+/* el agente guarda en "d" cuándo se escribió el comentario: si se contestó con más de 7 días de retraso es un ATRASADO
+   (lo viejo que se puso al corriente): no cuenta en los totales del periodo, va en su propio informe por mes de origen */
+const DIAS_ATRASO = 7;
+const _fcCache = new WeakMap();
+function fechaComentario(ev) {
+  if (!ev || ev.who !== "agente") return null;
+  if (_fcCache.has(ev)) return _fcCache.get(ev);
+  const i = esNeg(ev.tipo) ? agenteInfoQueja(ev) : agenteInfo(ev);
+  const t = i && i.d ? Date.parse(i.d) : NaN;
+  const v = isNaN(t) ? null : t;
+  _fcCache.set(ev, v);
+  return v;
+}
+const esAtrasado = ev => { const t = fechaComentario(ev); return t !== null && ev.ts - t > DIAS_ATRASO * 86400000; };
+const FMT_FC = new Intl.DateTimeFormat("es-MX", { day: "numeric", month: "short", year: "numeric" });
 const linkRed = (u, red) => u ? `<a class="h-link" href="${esc(u)}" target="_blank" rel="noopener">Ver en ${redNombre(red)} ↗</a>` : "";
 const textoVisible = ev => { const i = agenteInfo(ev); return i ? (i.c || "") : (ev.texto || ""); };
 function renderHist() {
@@ -2687,6 +2754,7 @@ function renderHist() {
   let evs = state.events.filter(e => e.who !== "servicios").sort((a, b) => b.ts - a.ts);
   const T = sel.histTipo || "";
   if (T) evs = evs.filter(e => T === "contact" ? e.who === "contact" : T === "queja" ? esNeg(e.tipo)
+    : T === "atrasado" ? esAtrasado(e)
     : T === "agente" ? e.who === "agente" && !esNeg(e.tipo) : e.who === "andrea" && !esNeg(e.tipo));
   if (sel.histFecha) evs = evs.filter(e => dayKey(e.ts) === sel.histFecha);
   else if (sel.histMes) evs = evs.filter(e => dayKey(e.ts).slice(0, 7) === sel.histMes);
@@ -2735,6 +2803,7 @@ function renderHist() {
         desc += linkRed(info.u, ev.red);
       }
     }
+    if (esAtrasado(ev)) desc += `<div class="h-atr">🕰️ Atrasado: el comentario se escribió el ${FMT_FC.format(fechaComentario(ev))} (no cuenta en el periodo)</div>`;
     item.innerHTML = `${badge}<div class="h-main">${desc}</div>
       <span class="h-time">${FMT_HIST.format(ev.ts)}</span>
       <button class="h-del" title="Eliminar (solo admin)">✕</button>`;
@@ -2777,7 +2846,7 @@ function download(name, content, type) {
   setTimeout(() => URL.revokeObjectURL(a.href), 3000);
 }
 document.getElementById("expCsv").onclick = () => {
-  let csv = "﻿fecha,hora,quien,cuenta,red,tipo,cantidad,comentario\n";
+  let csv = "﻿fecha,hora,quien,cuenta,red,tipo,cantidad,comentario,fecha_del_comentario,atrasado\n";
   for (const ev of state.events.filter(e => e.who !== "servicios").sort((a, b) => a.ts - b.ts)) {
     const d = new Date(ev.ts);
     csv += [dayKey(ev.ts), pad(d.getHours()) + ":" + pad(d.getMinutes()),
@@ -2786,7 +2855,9 @@ document.getElementById("expCsv").onclick = () => {
       ev.red ? redNombre(ev.red) : "",
       esNeg(ev.tipo) ? '"negativo: ' + (NEG_LBL[ev.tipo.slice(4)] || "otro") + '"' : (ev.tipo === "resena" ? "reseña" : ev.tipo),
       ev.cantidad,
-      '"' + String(textoVisible(ev)).replace(/"/g, '""') + '"'].join(",") + "\n";
+      '"' + String(textoVisible(ev)).replace(/"/g, '""') + '"',
+      fechaComentario(ev) !== null ? dayKey(fechaComentario(ev)) : "",
+      esAtrasado(ev) ? "si" : ""].join(",") + "\n";
   }
   download("responding_" + todayKey() + ".csv", csv, "text/csv;charset=utf-8");
   toast("CSV exportado ⬇️");
@@ -3305,7 +3376,7 @@ manShowBrand();
 (() => {
   try { if (typeof renderAll !== "function" || !state) return; } catch (e) { return; } /* sin sesión: la página no cargó */
   const DIA = 86400000;
-  const esResp = e => e.who !== "servicios" && e.who !== "contact" && !esNeg(e.tipo);
+  const esResp = e => e.who !== "servicios" && e.who !== "contact" && !esNeg(e.tipo) && !esAtrasado(e);
   const fmtF = ts => new Date(ts).toLocaleDateString("es-MX", { weekday: "long", day: "numeric", month: "long" });
 
   /* --- contenedores --- */

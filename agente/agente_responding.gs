@@ -646,8 +646,18 @@ function log_(a, item, dec, estado) {
     new Date(), a.id, item.red, item.tipo, item.itemId, item.autor || "",
     String(item.texto || "").slice(0, 1000),
     dec ? dec.categoria : "", dec ? (dec.negativo ? dec.motivo_negativo : "") : "",
-    dec ? dec.respuesta : "", estado, dec ? dec.modelo : ""
+    dec ? dec.respuesta : "", estado, dec ? dec.modelo : "",
+    "", "", isoFecha_(item.fecha)                 // M y N son de correcciones; O = fecha en que se escribió el comentario
   ]);
+}
+
+/** Fecha del comentario en ISO ("2026-12-15T22:38:53.000Z"); "" si no hay. Acepta "+0000" (Meta) y "Z". */
+function isoFecha_(s) {
+  if (!s) return "";
+  if (s instanceof Date) return s.toISOString();
+  var t = Date.parse(s);
+  if (isNaN(t)) t = Date.parse(String(s).replace(/([+-]\d\d)(\d\d)$/, "$1:$2"));
+  return isNaN(t) ? "" : new Date(t).toISOString();
 }
 
 /** Igual que un registro de Andrea, pero con quien = "agente", para que salga en el dashboard. */
@@ -662,7 +672,8 @@ function registrarEnDashboard_(a, item, dec) {
     c: String(item.texto || "").slice(0, 400),
     r: String(dec.respuesta || "").slice(0, 700),
     u: item.link || "",
-    a: String(item.autor || "").slice(0, 60)
+    a: String(item.autor || "").slice(0, 60),
+    d: isoFecha_(item.fecha)        // cuándo se escribió: si es de hace más de 7 días, el dashboard lo cuenta como atrasado
   });
   sh.appendRow([id(), ts, "agente", item.tipo, a.id, item.red, 1, new Date(ts), detalle]);
   if (dec.negativo && dec.motivo_negativo !== "ninguno") {
@@ -1247,7 +1258,13 @@ function fetchUrl_(url, tok) {
  * ============================================================ */
 var TIKTOK_API = "https://business-api.tiktok.com/open_api/v1.3/";
 var TIKTOK_MAX_CARACTERES = 150;          // TikTok no acepta comentarios más largos
-var TIKTOK_DIAS_A_REVISAR = 7;            // ventana de búsqueda en cada vuelta
+var TIKTOK_DIAS_A_REVISAR = 7;            // ventana normal de búsqueda en cada vuelta
+/* Para ponerse al corriente: propiedad TIKTOK_DIAS (hasta 90, lo que TikTok guarda) e INICIO_tiktok hacia atrás.
+   Cuando una vuelta completa ya no encuentra nada por contestar, TIKTOK_DIAS se borra sola y vuelve a 7. */
+function tiktokDias_() {
+  var n = Number(PropertiesService.getScriptProperties().getProperty("TIKTOK_DIAS") || 0);
+  return Math.min(90, Math.max(TIKTOK_DIAS_A_REVISAR, n || 0));
+}
 /* la URL /exec publicada del web app: debe ser idéntica al "Advertiser redirect URL" de la app de TikTok
    (ScriptApp.getService().getUrl() da la URL /dev cuando se corre desde el editor) */
 var TIKTOK_REDIRECT = "https://script.google.com/macros/s/AKfycbywpqpGOwmdO-2pKf7swUqdTeAj1JfzrSybuscUOLAoab83rWCV8kARAvxSP5itCupo/exec";
@@ -1343,6 +1360,24 @@ function tiktokGrupos_(adv, tok) {
   return ids;
 }
 
+/** Comentarios de primer nivel de un grupo de anuncios desde "desde" hasta hoy: tramos de 30 días, todas las páginas, lo más nuevo primero. */
+function tiktokComentarios_(adv, grupo, desde, tok) {
+  var todos = [], fin = Date.now(), DIA = 86400000;
+  for (var ini = desde; ini <= fin; ini += 30 * DIA) {
+    var hasta = Math.min(fin, ini + 29 * DIA);
+    for (var pag = 1, tot = 1; pag <= tot && pag <= 20; pag++) {
+      var d = tiktokFetch_("get", "comment/list/", {
+        advertiser_id: adv, search_field: "ADGROUP_ID", search_value: grupo,
+        comment_type: ["COMMENT"], start_time: tiktokDia_(ini), end_time: tiktokDia_(hasta),
+        sort_field: "CREATE_TIME", sort_type: "DESC", page: pag, page_size: 100
+      }, tok);
+      todos = todos.concat(d.comments || []);
+      tot = (d.page_info && d.page_info.total_page) || 1;
+    }
+  }
+  return todos.sort(function (x, y) { return Date.parse(tiktokFecha_(y.create_time)) - Date.parse(tiktokFecha_(x.create_time)); });
+}
+
 /** Paso de la vuelta: comentarios nuevos en los anuncios de TikTok de esta cuenta. */
 function tiktok_(b) {
   var p = PropertiesService.getScriptProperties();
@@ -1351,22 +1386,20 @@ function tiktok_(b) {
   if (!tok || !adv) return;                                   // todavía sin autorizar: no hace nada
   var inicio = Number(p.getProperty("INICIO_tiktok") || 0);
   if (b.ctx.simulacion) inicio = Date.now() - 3 * 24 * 3600 * 1000;
-  var desde = Math.max(inicio, Date.now() - TIKTOK_DIAS_A_REVISAR * 24 * 3600 * 1000);
+  var dias = tiktokDias_();
+  var desde = Math.max(inicio, Date.now() - dias * 24 * 3600 * 1000);
   var tt = { a: b.a, tok: tok, hechos: b.hechos, ctx: b.ctx };  // el token de TikTok va aparte del de Meta
+  var completo = true, pendientes = 0;
   tiktokGrupos_(adv, tok).forEach(function (grupo) {
-    if (!hayTiempo_(b.ctx)) return;
-    var d = tiktokFetch_("get", "comment/list/", {
-      advertiser_id: adv, search_field: "ADGROUP_ID", search_value: grupo,
-      comment_type: ["COMMENT"], start_time: tiktokDia_(desde), end_time: tiktokDia_(Date.now()),
-      sort_field: "CREATE_TIME", sort_type: "DESC", page: 1, page_size: 100
-    }, tok);
-    (d.comments || []).forEach(function (c) {
-      if (!hayTiempo_(b.ctx)) return;
+    if (!hayTiempo_(b.ctx)) { completo = false; return; }
+    tiktokComentarios_(adv, grupo, desde, tok).forEach(function (c) {
       if (b.hechos[c.comment_id]) return;
+      if (!hayTiempo_(b.ctx)) { completo = false; return; }
       if (c.comment_status === "HIDDEN") { marcar_(tt, c.comment_id); return; }
       var fecha = tiktokFecha_(c.create_time);
       if (Date.parse(fecha) < inicio) return;
       if (!c.content) return;
+      pendientes++;
       atender_(tt, {
         red: "tiktok", tipo: "comentario", itemId: c.comment_id, fecha: fecha,
         autor: c.user_name ? "@" + c.user_name : "", texto: c.content,
@@ -1382,6 +1415,11 @@ function tiktok_(b) {
       });
     });
   });
+  /* ya al corriente con lo atrasado: vuelve a la ventana normal de 7 días */
+  if (completo && !pendientes && !b.ctx.simulacion && dias > TIKTOK_DIAS_A_REVISAR) {
+    p.deleteProperty("TIKTOK_DIAS");
+    log_(b.a, { red: "tiktok", tipo: "", itemId: "", texto: "" }, null, "tiktok_al_corriente: ya no quedan comentarios atrasados");
+  }
 }
 
 /** Prueba de solo lectura: cuántos grupos de anuncios y comentarios ve el agente en TikTok (no contesta nada). */
@@ -1391,20 +1429,155 @@ function probarTikTok() {
   var a = AGENTES.filter(function (x) { return x.tiktokAdvertiser; })[0];
   var grupos = tiktokGrupos_(a.tiktokAdvertiser, tok);
   Logger.log("✅ TikTok: " + grupos.length + " grupos de anuncios en la cuenta " + a.tiktokAdvertiser);
-  var total = 0, ejemplo = null, desde = Date.now() - TIKTOK_DIAS_A_REVISAR * 24 * 3600 * 1000;
+  var dias = tiktokDias_(), hechos = idsProcesados_(a.id);
+  var total = 0, faltan = 0, ocultos = 0, porMes = {}, ejemplo = null, desde = Date.now() - dias * 24 * 3600 * 1000;
   grupos.forEach(function (g) {
-    var d = tiktokFetch_("get", "comment/list/", {
-      advertiser_id: a.tiktokAdvertiser, search_field: "ADGROUP_ID", search_value: g,
-      comment_type: ["COMMENT"], start_time: tiktokDia_(desde), end_time: tiktokDia_(Date.now()),
-      page: 1, page_size: 100
-    }, tok);
-    var n = (d.comments || []).length;
-    total += n;
-    if (n && !ejemplo) ejemplo = d.comments[0];
-    if (n) Logger.log("  grupo " + g + ": " + n + " comentarios");
+    var lista = tiktokComentarios_(a.tiktokAdvertiser, g, desde, tok);
+    total += lista.length;
+    lista.forEach(function (c) {
+      var mes = tiktokFecha_(c.create_time).slice(0, 7);
+      porMes[mes] = (porMes[mes] || 0) + 1;
+      if (c.comment_status === "HIDDEN") ocultos++;
+      else if (!hechos[c.comment_id]) faltan++;
+    });
+    if (lista.length && !ejemplo) ejemplo = lista[0];
+    if (lista.length) Logger.log("  grupo " + g + ": " + lista.length + " comentarios");
   });
-  Logger.log("Comentarios de los últimos " + TIKTOK_DIAS_A_REVISAR + " días: " + total);
+  Logger.log("Comentarios de los últimos " + dias + " días: " + total + " (sin contestar: " + faltan + ", ocultos: " + ocultos + ")");
+  Object.keys(porMes).sort().forEach(function (m) { Logger.log("  " + m + ": " + porMes[m]); });
   if (ejemplo) Logger.log("Ejemplo: \"" + String(ejemplo.content).slice(0, 80) + "\" · identidad " + ejemplo.identity_type + " · " + ejemplo.create_time + " · " + ejemplo.comment_status);
+}
+
+/* ============================================================
+ * 11b) FECHA DE LOS COMENTARIOS YA CONTESTADOS (una sola vez)
+ *    Los comentarios atrasados se contestaron en diciembre de 2026, pero se escribieron meses antes.
+ *    fechasDeComentarios() busca cuándo se escribió cada uno (en agente_cola o preguntando a Meta),
+ *    lo apunta en la columna O de agente_log y como "d" en el registro del dashboard. Así el dashboard
+ *    los separa de los del mes y arma el informe por mes de origen. Córrela hasta que diga "listo".
+ * ============================================================ */
+function fechasDeComentarios() {
+  var t0 = Date.now();
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var log = hojaLog_();
+  if (log.getRange(1, 15).getValue() !== "fecha_comentario") log.getRange(1, 15).setValue("fecha_comentario");
+  var n = log.getLastRow();
+  var vals = log.getRange(1, 1, n, 15).getValues();
+
+  /* 1) lo que ya está en la cola de atrasados */
+  var deCola = {}, cola = ss.getSheetByName(HOJA_COLA);
+  if (cola && cola.getLastRow() > 1) cola.getRange(2, 1, cola.getLastRow() - 1, 4).getValues()
+    .forEach(function (r) { deCola[String(r[2])] = r[3]; });
+  var nuevas = {}, faltan = {}, sinTiempo = false;
+  for (var i = 1; i < n; i++) {
+    var r = vals[i];
+    if (r[3] !== "comentario" || !r[4] || r[14]) continue;
+    if (r[2] !== "facebook" && r[2] !== "instagram") continue;
+    var id = String(r[4]);
+    if (deCola[id]) { nuevas[i] = isoFecha_(deCola[id]); continue; }
+    var k = r[1] + "|" + r[2];
+    (faltan[k] = faltan[k] || []).push(i);
+  }
+
+  /* 2) lo demás, preguntando a Meta de 50 en 50 (si alguno ya no existe, uno por uno) */
+  Object.keys(faltan).forEach(function (k) {
+    var a = AGENTES.filter(function (x) { return x.id === k.split("|")[0]; })[0];
+    if (!a) return;
+    var red = k.split("|")[1], campo = red === "instagram" ? "timestamp" : "created_time";
+    var tok = tokenDePagina_(a), filas = faltan[k];
+    for (var j = 0; j < filas.length; j += 50) {
+      if (Date.now() - t0 > 250000) { sinTiempo = true; return; }
+      var lote = filas.slice(j, j + 50);
+      var ids = lote.map(function (f) { return String(vals[f][4]); });
+      var res = {};
+      try { res = graphGet_("", { ids: ids.join(","), fields: campo }, tok); }
+      catch (e) {
+        ids.forEach(function (id) { try { res[id] = graphGet_(id, { fields: campo }, tok); } catch (e2) { res[id] = null; } });
+      }
+      lote.forEach(function (f) {
+        var o = res[String(vals[f][4])];
+        nuevas[f] = o && o[campo] ? isoFecha_(o[campo]) : "sin fecha";
+      });
+    }
+  });
+  var col = [], cuantas = 0;
+  for (var f = 1; f < n; f++) {
+    if (nuevas[f] !== undefined && !vals[f][14]) { vals[f][14] = nuevas[f]; cuantas++; }
+    col.push([vals[f][14]]);
+  }
+  if (cuantas) log.getRange(2, 15, n - 1, 1).setValues(col);
+  Logger.log("Fechas nuevas en agente_log: " + cuantas + (sinTiempo ? " (faltan más: vuelve a correrla)" : ""));
+
+  /* 3) pasar la fecha al registro del dashboard (con candado: nadie más escribe mientras tanto) */
+  var porComentario = {}, porHora = {};
+  for (var g = 1; g < n; g++) {
+    var v = vals[g], iso = v[14];
+    if (!iso || iso === "sin fecha" || v[3] !== "comentario") continue;
+    var partes = String(v[4]).split("_");
+    if (v[2] === "facebook" && partes.length === 2) porComentario[v[1] + "|" + partes[1]] = iso;
+    var kk = v[1] + "|" + v[2];
+    (porHora[kk] = porHora[kk] || []).push({ t: new Date(v[0]).getTime(), iso: iso, txt: String(v[6] || "").slice(0, 60), v: v });
+  }
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(120000)) { Logger.log("El agente está ocupado: vuelve a correrla en un minuto."); return; }
+  var cambiadas = 0;
+  try {
+    var reg = ss.getSheetByName(HOJA_REGISTROS);
+    var m = reg.getLastRow();
+    var rv = reg.getRange(1, 1, m, 9).getValues();
+    var cambios = {};
+    for (var x = 1; x < m; x++) {
+      var e = rv[x];
+      if (e[2] !== "agente" || String(e[3]).indexOf("neg_") === 0) continue;
+      var t = String(e[8] || "");
+      var o = null;
+      if (t.charAt(0) === "{") { try { o = JSON.parse(t); } catch (err) { continue; } }
+      else if (t || e[3] !== "comentario") continue;
+      if (!o) {
+        /* registro viejo sin detalle (antes del 15-dic): se arma con la fila de la bitácora de la misma hora */
+        var ts0 = Number(e[1]), mejor0 = 15001, fila0 = null;
+        (porHora[e[4] + "|" + e[5]] || []).forEach(function (c) {
+          var dif = Math.abs(c.t - ts0);
+          if (!c.usada && dif < mejor0 && /^publicado/.test(String(c.v[10]))) { mejor0 = dif; fila0 = c; }
+        });
+        if (!fila0) continue;
+        fila0.usada = true;
+        var ag = AGENTES.filter(function (q) { return q.id === e[4]; })[0];
+        cambios[x] = JSON.stringify({
+          c: String(fila0.v[6] || "").slice(0, 400), r: String(fila0.v[9] || "").slice(0, 700),
+          u: ag ? enlace_(ag, e[5], "comentario", String(fila0.v[4])) : "", a: String(fila0.v[5] || "").slice(0, 60), d: fila0.iso
+        });
+        continue;
+      }
+      if (o.d) continue;
+      var iso2 = "";
+      String(o.u || "").replace(/comment_id=(\d+)/g, function (_, cid) {
+        if (!iso2 && porComentario[e[4] + "|" + cid]) iso2 = porComentario[e[4] + "|" + cid];
+      });
+      if (!iso2) {
+        var ts = Number(e[1]), mejor = 15001, txt = String(o.c || "").slice(0, 60);
+        (porHora[e[4] + "|" + e[5]] || []).forEach(function (c) {
+          var dif = Math.abs(c.t - ts);
+          if (dif < mejor && c.txt === txt) { mejor = dif; iso2 = c.iso; }
+        });
+      }
+      if (!iso2) continue;
+      o.d = iso2;
+      cambios[x] = JSON.stringify(o);
+    }
+    /* se escribe por bloques de filas seguidas */
+    var filasC = Object.keys(cambios).map(Number).sort(function (p, q) { return p - q; });
+    for (var y = 0; y < filasC.length; ) {
+      var z = y;
+      while (z + 1 < filasC.length && filasC[z + 1] === filasC[z] + 1) z++;
+      var bloque = filasC.slice(y, z + 1).map(function (fila) { return [cambios[fila]]; });
+      reg.getRange(filasC[y] + 1, 9, bloque.length, 1).setValues(bloque);
+      cambiadas += bloque.length;
+      y = z + 1;
+    }
+  } finally {
+    lock.releaseLock();
+  }
+  Logger.log("Registros del dashboard con fecha del comentario: " + cambiadas + (sinTiempo ? "" : " · ✅ listo"));
 }
 
 /** TikTok corta a 150 caracteres: si la respuesta no cabe, se manda una versión corta con el WhatsApp. */
