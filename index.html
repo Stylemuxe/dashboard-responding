@@ -1212,6 +1212,28 @@
   .hm-cell:hover { transform: scale(1.25); outline: 2px solid var(--s3); }
   .hm-note { margin-top: 6px; font-size: 12px; font-style: italic; color: var(--muted); }
   .hm-top { margin-top: 12px; font-size: 13.5px; color: var(--text-2); }
+
+  /* ===== quejas por sucursal, temas y reporte ===== */
+  .sede-row { margin: 6px 0; }
+  .sede-row summary, .sede-row.tema { display: grid; grid-template-columns: minmax(120px, 190px) 1fr 44px; gap: 10px; align-items: center; cursor: pointer; list-style: none; font-size: 13.5px; }
+  .sede-row.tema { cursor: default; }
+  .sede-row summary::-webkit-details-marker { display: none; }
+  .sede-n { font-weight: 700; color: var(--text-1); }
+  .sede-bar { height: 12px; border-radius: 999px; background: color-mix(in srgb, var(--text-1) 7%, transparent); overflow: hidden; }
+  .sede-bar i { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #1F3A5F, #3F7A89); animation: barGrow .8s cubic-bezier(.2,.8,.2,1) both; }
+  #sedeCard .sede-bar i { background: linear-gradient(90deg, #3F7A89, #d03b3b); }
+  @keyframes barGrow { from { width: 0 !important; } }
+  .sede-row b { text-align: right; }
+  .sede-list { margin: 8px 0 10px; padding: 10px 14px; border-left: 3px solid #A7BA8D; font-size: 12.5px; font-style: italic; color: var(--text-2); display: grid; gap: 6px; }
+  .rep-btn { margin-left: auto; background: #1F3A5F !important; color: #fff !important; }
+  .rep-modal { position: fixed; inset: 0; z-index: 9999; background: rgba(30,30,30,.55); display: grid; place-items: center; padding: 16px; }
+  .rep-modal[hidden] { display: none; }
+  .rep-box { width: min(560px, 100%); background: #F4EDE3; color: #1E1E1E; border-radius: 22px; padding: 22px; box-shadow: 0 30px 60px -20px rgba(0,0,0,.6); animation: pop .4s both; }
+  .rep-box h2 { color: #1F3A5F; }
+  .rep-box textarea { width: 100%; margin-top: 10px; border-radius: 14px; border: 1px solid #DADADA; padding: 12px; font: 13px/1.45 Montserrat, system-ui, sans-serif; background: #fff; color: #1E1E1E; -webkit-text-fill-color: #1E1E1E; resize: vertical; }
+  .rep-acts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+  .rep-acts button { border: 0; border-radius: 999px; padding: 10px 16px; font-weight: 700; cursor: pointer; background: #3F7A89; color: #fff; }
+  .rep-acts button#repClose { background: #DADADA; color: #1E1E1E; }
 </style>
 <link rel="icon" type="image/png" href="assets/icono-eth.png">
 <link rel="apple-touch-icon" href="assets/icono-eth.png">
@@ -3481,6 +3503,108 @@ manShowBrand();
   const base = renderAll;
   renderAll = function () { base.apply(this, arguments); try { renderAlerta(); renderDeltas(); renderHeat(); } catch (e) { console.error(e); } };
   renderAll();
+})();
+</script>
+<script>
+/* ===== quejas por sucursal, top de preguntas y reporte del periodo ===== */
+(() => {
+  try { if (typeof renderAll !== "function" || !state) return; } catch (e) { return; }
+  const norm = t => String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  const textoDe = ev => { const i = agenteInfo(ev); if (i) return i.c || ""; return ev.texto && ev.texto[0] !== "{" ? ev.texto : ""; };
+  const SEDES = [
+    ["Plaza Neza", /plaza neza/], ["Nezahualcóyotl", /\bneza|nezahualcoyotl|benito juarez 17/], ["Plaza Ecatepec", /ecatepec/],
+    ["Satélite", /satelite/], ["Tláhuac", /tlahuac/], ["Milpa Alta", /milpa alta/], ["Xochimilco", /xochimilco/], ["Ajusco", /ajusco/],
+    ["Chalco", /chalco/], ["Balbuena", /balbuena/], ["Clavería", /claveria/], ["Coacalco", /coacalco/], ["La Moderna", /la moderna/],
+    ["Valle Dorado", /valle dorado/], ["Nicolás Romero", /nicolas romero/], ["Mixquiahuala", /mixquiahuala/], ["Pachuca", /pachuca/],
+    ["Cuautla", /cuautla/], ["Querétaro", /queretaro/], ["San Juan del Río", /san juan del rio/],
+  ];
+  const sedeDe = t => { const n = norm(t); for (const [s, re] of SEDES) if (re.test(n)) return s; return null; };
+  const TEMAS = [
+    ["💲 Precio / costo", /precio|costo|cuanto (cuesta|cobran|sale|es)|cobran|\$|promo/],
+    ["📍 Ubicación / sucursal", /donde|ubicacion|direccion|sucursal|cerca de|queda|tienen en|hay en/],
+    ["🕘 Horarios", /horario|a que hora|abren|cierran|sabado|domingo/],
+    ["📅 Citas", /cita|agendar|agenda|disponib|consulta/],
+    ["🩺 Padecimientos / tratamientos", /dolor|rodilla|espalda|lumbar|ciatica|hernia|hombro|cuello|tratan|atienden|terapia para|fractura|esguince/],
+    ["💳 Pagos / seguros", /seguro|tarjeta|imss|issste|meses|factura/],
+    ["📞 Informes / contacto", /informes|info\b|informacion|whats|numero|telefono|celular|mensaje/],
+  ];
+  const esc2 = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+
+  const heat = document.getElementById("heatCard") || document.getElementById("funnel").closest(".card");
+  const cQ = document.createElement("div"); cQ.className = "card"; cQ.id = "sedeCard";
+  cQ.innerHTML = '<h2>😠 Quejas por sucursal</h2><div class="sub">Según la sucursal que mencionan en el comentario · periodo elegido</div><div id="sedeBox"></div>';
+  const cP = document.createElement("div"); cP.className = "card"; cP.id = "temasCard";
+  cP.innerHTML = '<h2>❓ ¿Qué pregunta más la gente?</h2><div class="sub">Temas de los comentarios y mensajes con texto · periodo elegido</div><div id="temasBox"></div>';
+  heat.after(cQ); cQ.after(cP);
+  const filt = document.getElementById("filters");
+  const rb = document.createElement("button"); rb.id = "repBtn"; rb.textContent = "📋 Reporte del periodo"; rb.className = "rep-btn";
+  filt.appendChild(rb);
+
+  function datos() {
+    const evs = state.events.filter(inRange).filter(e => e.who !== "servicios" && !esAtrasado(e)); /* igual que el resto: atrasados van aparte */
+    const quejas = evs.filter(e => esNeg(e.tipo));
+    const porSede = {}; let sinSede = 0;
+    quejas.forEach(e => { const s = sedeDe(textoDe(e)); if (s) (porSede[s] = porSede[s] || []).push(e); else sinSede += e.cantidad; });
+    const sedes = Object.entries(porSede).map(([s, l]) => ({ s, n: l.reduce((a, e) => a + e.cantidad, 0), l })).sort((a, b) => b.n - a.n);
+    const conTexto = evs.filter(e => !esNeg(e.tipo) && e.who !== "contact").map(textoDe).filter(Boolean);
+    const temas = TEMAS.map(([t, re]) => ({ t, n: conTexto.filter(x => re.test(norm(x))).length })).sort((a, b) => b.n - a.n);
+    return { evs, quejas, sedes, sinSede, temas, nTexto: conTexto.length };
+  }
+
+  function render() {
+    const d = datos();
+    const box = document.getElementById("sedeBox");
+    if (!d.quejas.length) box.innerHTML = '<div class="empty">Sin quejas en este periodo 🙌</div>';
+    else {
+      const max = d.sedes.length ? d.sedes[0].n : 1;
+      box.innerHTML = d.sedes.slice(0, 10).map((x, i) => `<details class="sede-row"><summary><span class="sede-n">${x.s}</span>
+          <span class="sede-bar"><i style="width:${Math.max(4, x.n / max * 100)}%"></i></span><b>${x.n}</b></summary>
+          <div class="sede-list">${x.l.slice(0, 8).map(e => `<div>“${esc2(textoDe(e).slice(0, 220))}”</div>`).join("")}</div></details>`).join("")
+        + `<div class="hm-note">${d.sinSede} queja(s) no dicen sucursal. Toca una sucursal para leer sus comentarios.</div>`;
+    }
+    const tb = document.getElementById("temasBox");
+    const tmax = Math.max(1, ...d.temas.map(t => t.n));
+    tb.innerHTML = d.nTexto ? d.temas.map(t => `<div class="sede-row tema"><span class="sede-n">${t.t}</span>
+        <span class="sede-bar"><i style="width:${Math.max(2, t.n / tmax * 100)}%"></i></span><b>${t.n}</b></div>`).join("")
+        + `<div class="hm-note">De ${d.nTexto} comentarios con texto. Uno puede caer en varios temas.</div>`
+      : '<div class="empty">Sin comentarios con texto en este periodo</div>';
+  }
+
+  rb.onclick = () => {
+    const d = datos(), a = agg(d.evs);
+    const sum = (f) => d.evs.filter(f).reduce((s, e) => s + e.cantidad, 0);
+    const ag = sum(e => e.who === "agente" && !esNeg(e.tipo)), man = sum(e => e.who === "andrea" && !esNeg(e.tipo));
+    const p = (x, y) => y ? Math.round(x / y * 100) + "%" : "—";
+    const lbl = { hoy: "hoy", "7d": "últimos 7 días", "30d": "últimos 30 días", todo: "todo el tiempo", custom: (sel.customFrom || "") + (sel.customTo && sel.customTo !== sel.customFrom ? " a " + sel.customTo : "") }[sel.range];
+    const area = (localStorage.getItem("responding_eth_interfaz") || "equilibrio") === "gerontologia" ? "Gerontología" : "Equilibrio Total";
+    const txt = [
+      `📊 *Reporte Responding · ${area}*`, `Periodo: ${lbl}`, "",
+      `💬 Respondidos: *${a.total}* (${a.msg} mensajes · ${a.com} comentarios · ${a.res} reseñas)`,
+      `   🤖 Agente: ${ag} · ✍️ Manual: ${man}`,
+      `📞 Leads en Contact: *${a.con}* (${p(a.con, a.total)} de lo respondido)`,
+      `📅 Agendados: *${a.age}* (${p(a.age, a.con)} de los leads)`,
+      `✅ Asistieron: *${a.asi}* (${p(a.asi, a.age)} de los agendados)`,
+      `😠 Quejas: *${a.neg}* (mala atención ${a.negM.mala} · costos ${a.negM.costos} · otro ${a.negM.otro})`,
+      d.sedes.length ? `   Sucursales con más quejas: ${d.sedes.slice(0, 3).map(x => x.s + " (" + x.n + ")").join(", ")}` : "",
+      d.nTexto ? `❓ Lo que más preguntan: ${d.temas.slice(0, 3).filter(t => t.n).map(t => t.t.replace(/^\S+ /, "") + " (" + t.n + ")").join(", ")}` : "",
+      "", "Todos merecen vivir sin dolor.",
+    ].filter((l, i, arr) => l !== "" || arr[i - 1] !== "").join("\n");
+    let m = document.getElementById("repModal");
+    if (!m) {
+      m = document.createElement("div"); m.id = "repModal"; m.className = "rep-modal";
+      m.innerHTML = '<div class="rep-box"><h2>📋 Reporte del periodo</h2><textarea id="repTxt" rows="16"></textarea><div class="rep-acts"><button id="repCopy">Copiar</button><button id="repWa">Enviar por WhatsApp</button><button id="repClose">Cerrar</button></div></div>';
+      document.body.appendChild(m);
+      m.querySelector("#repClose").onclick = () => m.hidden = true;
+      m.onclick = e => { if (e.target === m) m.hidden = true; };
+      m.querySelector("#repCopy").onclick = async () => { try { await navigator.clipboard.writeText(document.getElementById("repTxt").value); toast("📋 Reporte copiado"); } catch (e) { document.getElementById("repTxt").select(); document.execCommand("copy"); toast("📋 Reporte copiado"); } };
+      m.querySelector("#repWa").onclick = () => window.open("https://wa.me/?text=" + encodeURIComponent(document.getElementById("repTxt").value), "_blank");
+    }
+    document.getElementById("repTxt").value = txt; m.hidden = false;
+  };
+
+  const base = renderAll;
+  renderAll = function () { base.apply(this, arguments); try { render(); } catch (e) { console.error(e); } };
+  render();
 })();
 </script>
 </body>
