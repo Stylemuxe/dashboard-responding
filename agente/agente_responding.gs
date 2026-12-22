@@ -1384,6 +1384,29 @@ function tiktok_(b) {
   });
 }
 
+/** Prueba de solo lectura: cuántos grupos de anuncios y comentarios ve el agente en TikTok (no contesta nada). */
+function probarTikTok() {
+  var tok = PropertiesService.getScriptProperties().getProperty("TIKTOK_TOKEN");
+  if (!tok) throw new Error("Falta TIKTOK_TOKEN: corre enlaceTikTok() y autoriza.");
+  var a = AGENTES.filter(function (x) { return x.tiktokAdvertiser; })[0];
+  var grupos = tiktokGrupos_(a.tiktokAdvertiser, tok);
+  Logger.log("✅ TikTok: " + grupos.length + " grupos de anuncios en la cuenta " + a.tiktokAdvertiser);
+  var total = 0, ejemplo = null, desde = Date.now() - TIKTOK_DIAS_A_REVISAR * 24 * 3600 * 1000;
+  grupos.forEach(function (g) {
+    var d = tiktokFetch_("get", "comment/list/", {
+      advertiser_id: a.tiktokAdvertiser, search_field: "ADGROUP_ID", search_value: g,
+      comment_type: ["COMMENT"], start_time: tiktokDia_(desde), end_time: tiktokDia_(Date.now()),
+      page: 1, page_size: 100
+    }, tok);
+    var n = (d.comments || []).length;
+    total += n;
+    if (n && !ejemplo) ejemplo = d.comments[0];
+    if (n) Logger.log("  grupo " + g + ": " + n + " comentarios");
+  });
+  Logger.log("Comentarios de los últimos " + TIKTOK_DIAS_A_REVISAR + " días: " + total);
+  if (ejemplo) Logger.log("Ejemplo: \"" + String(ejemplo.content).slice(0, 80) + "\" · identidad " + ejemplo.identity_type + " · " + ejemplo.create_time + " · " + ejemplo.comment_status);
+}
+
 /** TikTok corta a 150 caracteres: si la respuesta no cabe, se manda una versión corta con el WhatsApp. */
 function tiktokTexto_(a, t) {
   t = String(t || "").trim();

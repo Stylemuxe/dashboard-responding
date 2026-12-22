@@ -123,6 +123,10 @@ Solo los comentarios de **primer nivel en anuncios** de la cuenta publicitaria *
   3. Correr `enlaceTikTok()`, abrir el enlace del registro de ejecución y autorizar la cuenta publicitaria.
      Al volver, el web app cambia el código por el token y lo guarda solo en `TIKTOK_TOKEN`. Desde ese momento
      (`INICIO_tiktok`) contesta lo nuevo; lo anterior no.
+- Ojo: si al volver de TikTok Google abre la dirección con `/macros/u/1/s/…` y dice "Página no encontrada"
+  (pasa con varias cuentas de Google abiertas), revisar en **Ejecuciones** si corrió `doGet`; si no, abrir la misma
+  dirección quitando `/u/1` antes de que pase 1 hora (el código de TikTok vence y sirve una sola vez).
+- `probarTikTok()` (solo lectura) dice cuántos grupos de anuncios y comentarios ve el agente.
 - Cada vuelta lee los grupos de anuncios (`/ad/get/`, 1 h en caché) y los comentarios de los últimos 7 días
   (`/comment/list/`), contesta con `/comment/post/` usando la misma identidad del anuncio y oculta quejas, groserías
   y spam con `/comment/status/update/`. Respuestas de máximo 150 caracteres (si no cabe, va una versión corta con el WhatsApp).
