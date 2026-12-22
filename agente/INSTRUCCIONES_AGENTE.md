@@ -78,6 +78,20 @@ Luego vuelve a correr `activar`.
 - La pestaña `agente_aprendizaje` del Sheet es la memoria del agente: filas de tipo `regla` (obligatorias) o `ejemplo` (respuestas ideales). Pon `NO` en la columna `activo` para apagar una sin borrarla.
 - Aprende solo de dos fuentes: las respuestas que el equipo escribe a mano en los comentarios, y las correcciones que se escriben en la columna `correccion` de `agente_log`. Si la corrección empieza con `regla:`, se guarda como regla.
 
+## Autoevaluación diaria (el agente aprende solo)
+
+- `autoevaluar()` corre cada noche a las 23 h (hora de México). Claude revisa, de 15 en 15, todo lo que el agente
+  contestó o ignoró desde la última revisión, contra el manual y la memoria.
+- Lo que estuvo mal entra a `agente_aprendizaje` como ejemplo corregido (`origen = auditoria`); si un error se repite o
+  es grave, se vuelve regla (máximo 2 por lote y 25 activas por cuenta: las más viejas se apagan solas); las mejores
+  respuestas quedan como ejemplo (`origen = auditoria_buena`).
+- Al terminar manda un correo "🧠 Agente de Responding: lo que aprendió hoy" con la calificación, las reglas nuevas y
+  cada respuesta corregida (antes y ahora). En `agente_log` queda una línea `autoevaluacion: NN/100 · …`.
+- Para quitar algo que aprendió: `activo = NO` en su fila. Para apagarla: `detenerAutoevaluacion()`; para volver a
+  programarla: `activarAutoevaluacion()`.
+- Orden de importancia de los ejemplos: correcciones del equipo, manuales, auditoría, respuestas del equipo, auditoría buena.
+- Primera corrida (22-dic-2026): Edomex 86/100 (24 revisadas, 4 corregidas), Equilibrio Total 81/100 (82 revisadas, 17 corregidas).
+
 ## Avisos de Meta (webhook): comentarios que las listas no traen
 
 Los anuncios de dos formatos (video 9:16 para Reels/Historias + 4:5 para feed, los que sube
