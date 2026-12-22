@@ -788,10 +788,18 @@ function sirveParaAprender_(txt) {
   if (/\$\s?\d|\d+\s?(pesos|mxn)\b/i.test(t)) return false;
   if (/maps\.|goo\.gl/i.test(t)) return false;
   if (/\b(calle|av\.|avenida|c\.p\.|cp \d)/i.test(t)) return false;
+  /* horas fijas: el horario cambia por sucursal */
+  if (/\b\d{1,2}:\d{2}\b/.test(t)) return false;
   return true;
 }
 
+/** Facebook antepone el nombre de la persona etiquetada ("Ana López ¡Hola!…"): se quita para que no lo imite. */
+function quitarNombreInicial_(txt) {
+  return String(txt || "").replace(/^(?:[A-ZÁÉÍÓÚÑ][\wáéíóúñü]*\s+){1,4}(?=¡|Hola\b)/, "").trim();
+}
+
 function aprenderDelEquipo_(a, red, itemId, comentario, respuesta) {
+  respuesta = quitarNombreInicial_(respuesta);
   if (!comentario || !sirveParaAprender_(respuesta)) return;
   /* sus propias respuestas también salen como "de la página": esas no cuentan como del equipo */
   if (esRespuestaDelAgente_(respuesta)) return;
