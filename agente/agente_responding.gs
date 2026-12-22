@@ -1248,6 +1248,9 @@ function fetchUrl_(url, tok) {
 var TIKTOK_API = "https://business-api.tiktok.com/open_api/v1.3/";
 var TIKTOK_MAX_CARACTERES = 150;          // TikTok no acepta comentarios más largos
 var TIKTOK_DIAS_A_REVISAR = 7;            // ventana de búsqueda en cada vuelta
+/* la URL /exec publicada del web app: debe ser idéntica al "Advertiser redirect URL" de la app de TikTok
+   (ScriptApp.getService().getUrl() da la URL /dev cuando se corre desde el editor) */
+var TIKTOK_REDIRECT = "https://script.google.com/macros/s/AKfycbywpqpGOwmdO-2pKf7swUqdTeAj1JfzrSybuscUOLAoab83rWCV8kARAvxSP5itCupo/exec";
 
 /** Paso 1 del alta: deja en el registro (Ver → Registros) el enlace para autorizar la cuenta publicitaria. */
 function enlaceTikTok() {
@@ -1257,7 +1260,7 @@ function enlaceTikTok() {
   var estado = Utilities.getUuid().replace(/-/g, "");
   p.setProperty("TIKTOK_STATE", estado);
   var url = "https://business-api.tiktok.com/portal/auth?app_id=" + encodeURIComponent(appId) +
-            "&state=" + estado + "&redirect_uri=" + encodeURIComponent(ScriptApp.getService().getUrl());
+            "&state=" + estado + "&redirect_uri=" + encodeURIComponent(TIKTOK_REDIRECT);
   Logger.log("Abre este enlace con la cuenta de TikTok for Business y autoriza la cuenta publicitaria:\n" + url);
   return url;
 }
