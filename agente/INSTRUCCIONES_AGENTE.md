@@ -55,6 +55,19 @@ Para que el agente vea los DMs de Instagram, en la app de Instagram de @equilibr
 **Configuración → Mensajes y respuestas a historias → Herramientas conectadas → Permitir acceso a los mensajes** (activado).
 Hoy la API no ve ninguna conversación de Instagram, así que es probable que este interruptor esté apagado.
 
+**Revisión del 24-dic-2026 (los DMs de Instagram no se contestan desde el 21-dic, en ninguna de las dos cuentas):**
+- La app Claude Fabian **sí** tiene suscrito el campo `messages` de Instagram, y las dos páginas tienen `feed,messages`.
+  Aun así Meta nunca ha mandado un aviso de DM real (solo llegan los de comentarios).
+- Equilibrio Total: `/conversations?platform=instagram` da Timeout aunque se pida 1 sola conversación y solo el id
+  (probado con v21, v24 y v27, y con las carpetas inbox/general/other). Es una falla del lado de Meta; antes del 21-dic sí leía.
+- Edomex: la bandeja sale con 0 conversaciones, señal de que "Permitir acceso a los mensajes" está apagado.
+- En la app de Meta, `instagram_manage_messages` está en "Listo para la prueba" (acceso estándar). Según la documentación de
+  Meta, sin **Revisión de la app aprobada** los avisos de mensajes solo llegan de personas con rol en la app. Para recibir
+  los DMs de cualquier cliente hay que pedir **acceso avanzado** a `instagram_manage_messages` en Revisión de la app.
+- Ese interruptor solo existe en la app del celular: en instagram.com no aparece.
+- Diagnósticos de solo lectura: `diagnosticoInstagram()` (suscripción de la app y bandeja de cada cuenta) y
+  `probarBandejaInstagram()` (formas ligeras de leer la bandeja de la página principal).
+
 ## Costos aproximados
 Cada respuesta lleva el manual (~5 mil tokens, guardado en caché) más el comentario.
 - **Opus 5.5**: ~0.5 a 3.5 centavos de dólar por respuesta.
@@ -144,6 +157,8 @@ Solo los comentarios de **primer nivel en anuncios** de la cuenta publicitaria *
 - Cada vuelta lee los grupos de anuncios (`/ad/get/`, 1 h en caché) y los comentarios de los últimos 7 días
   (`/comment/list/`), contesta con `/comment/post/` usando la misma identidad del anuncio y oculta quejas, groserías
   y spam con `/comment/status/update/`. Respuestas de máximo 150 caracteres (si no cabe, va una versión corta con el WhatsApp).
+- En TikTok el WhatsApp es **https://wa.link/equilibriototal-tiktok** (campo `whatsappTikTok` del agente `et`, se mide aparte).
+  El agente lo cambia solo en respuestas de TikTok; Facebook e Instagram siguen con el enlace general.
 - En `agente_log` y en el dashboard salen con red `tiktok`, en la cuenta Equilibrio Total.
 - Comentarios cuyo anuncio ya no existe (TikTok los devuelve con `ad_id` 0): la API rechaza la respuesta
   ("52404 Internal error"). El agente no los manda a Claude; los anota en `agente_log` como `sin_anuncio` con el enlace

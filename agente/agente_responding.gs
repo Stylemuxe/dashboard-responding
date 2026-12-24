@@ -1812,6 +1812,31 @@ function diagnosticoInstagram() {
   });
 }
 
+/** Solo lectura: prueba formas más ligeras de leer la bandeja de Instagram de la página principal. */
+function probarBandejaInstagram() {
+  var a = AGENTES.filter(function (x) { return x.id === "et"; })[0], tok = tokenDePagina_(a);
+  var pruebas = [
+    { v: "v27.0", platform: "instagram", fields: "id", limit: 1 },
+    { v: "v24.0", platform: "instagram", fields: "id", limit: 1 },
+    { v: "v21.0", platform: "instagram", fields: "id", limit: 1, folder: "general" },
+    { v: "v21.0", platform: "instagram", fields: "id", limit: 1, folder: "other" }
+  ];
+  pruebas.forEach(function (q) {
+    var t0 = Date.now(), ver = q.v; q = JSON.parse(JSON.stringify(q)); delete q.v;
+    try {
+      var r = UrlFetchApp.fetch("https://graph.facebook.com/" + ver + "/" + a.pageId + "/conversations?" + Object.keys(q).map(function (k) { return k + "=" + encodeURIComponent(q[k]); }).join("&") +
+        "&access_token=" + encodeURIComponent(tok), { muteHttpExceptions: true });
+      var out = JSON.parse(r.getContentText() || "{}");
+      Logger.log(ver + " " + JSON.stringify(q) + " → " + (out.error ? "ERROR " + out.error.message : (out.data || []).length + " conversaciones" +
+        (out.data && out.data[0] ? " · " + (out.data[0].updated_time || "") : "")) + " (" + Math.round((Date.now() - t0) / 1000) + " s)");
+      if (out.data && out.data[0]) {
+        var m = graphGet_(out.data[0].id + "/messages", { fields: "id,created_time,from", limit: 3 }, tok).data || [];
+        Logger.log("   mensajes de la más nueva: " + m.length + (m[0] ? " · último " + m[0].created_time : ""));
+      }
+    } catch (e) { Logger.log(JSON.stringify(q) + " → " + e.message); }
+  });
+}
+
 function diagnosticoTikTok() {
   var tok = PropertiesService.getScriptProperties().getProperty("TIKTOK_TOKEN");
   var a = AGENTES.filter(function (x) { return x.tiktokAdvertiser; })[0], adv = a.tiktokAdvertiser;
