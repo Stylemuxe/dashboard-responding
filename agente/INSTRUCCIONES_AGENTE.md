@@ -67,6 +67,9 @@ Hoy la API no ve ninguna conversación de Instagram, así que es probable que es
 - Ese interruptor solo existe en la app del celular: en instagram.com no aparece.
 - Diagnósticos de solo lectura: `diagnosticoInstagram()` (suscripción de la app y bandeja de cada cuenta) y
   `probarBandejaInstagram()` (formas ligeras de leer la bandeja de la página principal).
+- 28-dic-2026: desde el 26-dic el error a veces dice "Please reduce the amount of data". Se probó pedir menos (1 conversación
+  solo con id, 5 con fecha, 3 con 2 mensajes): **todo** da Timeout a los ~26 s. No es por la cantidad de datos; no sirve
+  aligerar la consulta. Sigue siendo del lado de Meta.
 
 ## Costos aproximados
 Cada respuesta lleva el manual (~5 mil tokens, guardado en caché) más el comentario.

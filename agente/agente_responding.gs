@@ -1819,7 +1819,10 @@ function probarBandejaInstagram() {
     { v: "v27.0", platform: "instagram", fields: "id", limit: 1 },
     { v: "v24.0", platform: "instagram", fields: "id", limit: 1 },
     { v: "v21.0", platform: "instagram", fields: "id", limit: 1, folder: "general" },
-    { v: "v21.0", platform: "instagram", fields: "id", limit: 1, folder: "other" }
+    { v: "v21.0", platform: "instagram", fields: "id", limit: 1, folder: "other" },
+    { v: "v21.0", platform: "instagram", fields: "id,updated_time", limit: 5 },
+    { v: "v21.0", platform: "instagram", fields: "id,updated_time,messages.limit(2){id,message,from,created_time}", limit: 3 },
+    { v: "v21.0", platform: "instagram", fields: "id,updated_time,messages.limit(5){id,message,from,created_time,attachments.limit(1){mime_type}}", limit: 10 }
   ];
   pruebas.forEach(function (q) {
     var t0 = Date.now(), ver = q.v; q = JSON.parse(JSON.stringify(q)); delete q.v;
