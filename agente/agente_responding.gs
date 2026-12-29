@@ -307,6 +307,7 @@ function atender_(b, item) {
       catch (e) { est = "ignorado (no se pudo ocultar: " + e.message + ")"; }
     }
     log_(b.a, item, dec, est);
+    if (!b.ctx.simulacion) registrarQueja_(b.a, item, dec, est);
     b.hechos[item.itemId] = true;
     return;
   }
@@ -318,6 +319,7 @@ function atender_(b, item) {
     item.publicar(dec.respuesta);
   } catch (err) {
     log_(b.a, item, dec, "error_publicar: " + err.message);
+    registrarQueja_(b.a, item, dec, "error_publicar");
     b.hechos[item.itemId] = true;   // no insistir con el mismo (puede estar borrado o fuera de ventana)
     return;
   }
@@ -330,6 +332,7 @@ function atender_(b, item) {
   }
   log_(b.a, item, dec, estado);
   registrarEnDashboard_(b.a, item, dec);
+  registrarQueja_(b.a, item, dec, estado);
 }
 
 function marcar_(b, itemId) {
@@ -348,9 +351,11 @@ var ESQUEMA_DECISION = {
     categoria: { type: "string", enum: ["ubicacion", "informacion", "costo", "queja", "positivo", "padecimiento", "horario", "credenciales", "otro", "spam"] },
     negativo: { type: "boolean" },
     motivo_negativo: { type: "string", enum: ["mala", "costos", "otro", "ninguno"] },
-    respuesta: { type: "string" }
+    respuesta: { type: "string" },
+    sede: { type: "string" },
+    resumen_queja: { type: "string" }
   },
-  required: ["accion", "categoria", "negativo", "motivo_negativo", "respuesta"],
+  required: ["accion", "categoria", "negativo", "motivo_negativo", "respuesta", "sede", "resumen_queja"],
   additionalProperties: false
 };
 
@@ -383,7 +388,7 @@ function llamarClaude_(a, item) {
   var code = res.getResponseCode();
   var out = JSON.parse(res.getContentText() || "{}");
   if (code !== 200) throw new Error("API " + code + ": " + (out.error ? out.error.message : res.getContentText().slice(0, 200)));
-  if (out.stop_reason === "refusal") return { accion: "ignorar", categoria: "otro", negativo: false, motivo_negativo: "ninguno", respuesta: "" };
+  if (out.stop_reason === "refusal") return { accion: "ignorar", categoria: "otro", negativo: false, motivo_negativo: "ninguno", respuesta: "", sede: "", resumen_queja: "" };
   if (out.stop_reason === "max_tokens") throw new Error("respuesta cortada (max_tokens)");
   var texto = (out.content || []).filter(function (c) { return c.type === "text"; }).map(function (c) { return c.text; }).join("");
   var dec = JSON.parse(texto);
@@ -446,11 +451,14 @@ function instrucciones_(a) {
     "",
     "## Cuándo ignorar (accion = \"ignorar\", respuesta vacía)",
     "- Spam, publicidad de terceros, enlaces sospechosos, groserías sin contexto, o comentarios que solo etiquetan a otra persona sin decir nada más.",
+    "- OJO: una queja real se contesta SIEMPRE, aunque venga con groserías o enojo (contesta con respeto y sigue la regla 7). Solo se ignoran los insultos sin ninguna queja concreta.",
     "- Todo lo demás se contesta, incluidos los comentarios positivos (agradece con cariño) y los emojis sueltos (contesta con una frase breve y amable).",
     "",
     "## Clasificación",
     "- categoria: el tema principal.",
     "- negativo = true solo si es una queja o crítica a Equilibrio Total. motivo_negativo: \"mala\" (mala atención o servicio), \"costos\" (le pareció caro o le cobraron de más), \"otro\"; si no es negativo, \"ninguno\".",
+    "- sede: la sucursal de la que se habla, si la persona la menciona o si la publicación o el anuncio es de una sucursal (usa el nombre del directorio de abajo). Vacío si no se sabe. Es solo para registro interno: no la pongas en la respuesta si la regla 7 lo impide.",
+    "- resumen_queja: si es queja o negativo, una frase objetiva de qué pasó, para el área de Calidad (ej. \"Dice que lo dejaron esperando 40 minutos y nadie le explicó\"). Si no es queja, vacío.",
     "",
     "## Manual de Responding (categorías, reglas y ejemplos aprobados)",
     cats,
@@ -1892,6 +1900,264 @@ function tiktokOcultar_(id) {
  * 10) MANUAL DE RESPONDING (generado desde index.html; no editar a mano)
  * ============================================================ */
 // <<MANUAL_INICIO>>
+/* ============================================================
+ * 13) QUEJAS PARA CALIDAD (seguimiento de Andrés Padrón)
+ *    Cada queja o comentario negativo que atiende el agente (Facebook, Instagram, TikTok)
+ *    se contesta como siempre y además se anota en un libro aparte, "Quejas de redes sociales –
+ *    Seguimiento Calidad", para que Calidad le dé seguimiento. Es un archivo distinto a este para
+ *    no darle a nadie acceso al agente (quien edita este archivo puede ver sus llaves).
+ *    - El agente solo AGREGA filas: nunca toca las columnas de seguimiento (P a T).
+ *    - llenarQuejasAnteriores() pasa las quejas que ya estaban en agente_log. Córrela hasta que diga "listo".
+ *    - linkReporteQuejas() escribe en Registros el enlace del libro.
+ * ============================================================ */
+var QUEJAS_TITULO = "Quejas de redes sociales – Seguimiento Calidad";
+var QUEJAS_HOJA = "Quejas";
+var QUEJAS_COLS = ["Folio", "Fecha en que llegó", "Sede", "Red", "Página", "Tipo", "Usuario (perfil)",
+  "Queja (lo que escribió)", "Resumen", "Motivo", "Quejas de este usuario", "Respuesta del agente",
+  "Qué hizo el agente", "Enlace", "Fecha en que lo escribió",
+  "Estado de seguimiento", "Responsable", "Paciente / teléfono (si se identifica)", "Acciones y notas", "Fecha de cierre",
+  "item_id"];
+var QUEJAS_ESTADOS = ["Pendiente", "En seguimiento", "Resuelta", "No procede"];
+
+/* sucursales y cómo las escribe la gente (el orden importa: "Plaza Neza" antes que "Neza") */
+var SEDES_ALIAS = [
+  ["Plaza Nezahualcóyotl", /plaza\s+neza/i], ["Nezahualcóyotl", /\bneza(hualc[oó]yotl)?\b/i],
+  ["Ecatepec", /ecatepec/i], ["Plaza Lindavista", /linda\s?vista/i], ["Satélite", /sat[eé]lite/i],
+  ["Tepeyac", /tepeyac/i], ["Cuautitlán Izcalli", /cuautitl[aá]n|izcalli/i], ["Texcoco", /texcoco/i],
+  ["Valle Dorado", /valle\s+dorado/i], ["Nicolás Romero", /nicol[aá]s\s+romero/i], ["Coacalco", /coacalco/i],
+  ["Milpa Alta", /milpa\s+alta/i], ["Tláhuac", /tl[aá]huac/i], ["Clavería", /claver[ií]a/i],
+  ["Xochimilco", /xochimilco/i], ["Pachuca", /pachuca/i], ["Ajusco", /ajusco/i], ["La Moderna", /\bmoderna\b/i],
+  ["Querétaro", /quer[eé]taro/i], ["San Juan del Río", /san\s+juan\s+del\s+r[ií]o/i], ["Cuautla", /cuautla/i],
+  ["Mixquiahuala", /mixquiahuala/i], ["Balbuena", /balbuena/i], ["Chalco", /chalco/i]
+];
+
+function sedeDe_(texto) {
+  var t = String(texto || "");
+  for (var i = 0; i < SEDES_ALIAS.length; i++) if (SEDES_ALIAS[i][1].test(t)) return SEDES_ALIAS[i][0];
+  return "";
+}
+
+/** El libro de Calidad. La primera vez lo crea (con su hoja de resumen) y guarda su id. */
+function libroQuejas_() {
+  var p = PropertiesService.getScriptProperties();
+  var id = p.getProperty("QUEJAS_SHEET_ID");
+  var ss = null;
+  if (id) { try { ss = SpreadsheetApp.openById(id); } catch (e) { ss = null; } }
+  if (!ss) {
+    ss = SpreadsheetApp.create(QUEJAS_TITULO);
+    ss.setSpreadsheetLocale("es_MX");          // México: fórmulas con coma y fechas dd/mm/aaaa
+    ss.setSpreadsheetTimeZone("America/Mexico_City");
+    p.setProperty("QUEJAS_SHEET_ID", ss.getId());
+    var sh = ss.getSheets()[0];
+    sh.setName(QUEJAS_HOJA);
+    sh.getRange(1, 1, 1, QUEJAS_COLS.length).setValues([QUEJAS_COLS])
+      .setFontWeight("bold").setFontColor("#FFFFFF").setBackground("#3F7A89").setWrap(true).setVerticalAlignment("middle");
+    sh.getRange(1, 16, 1, 5).setBackground("#1F3A5F");             // columnas que llena Calidad
+    sh.setFrozenRows(1);
+    sh.setFrozenColumns(3);
+    [70, 130, 140, 85, 150, 95, 160, 360, 260, 150, 90, 320, 170, 90, 130, 140, 140, 190, 280, 110, 60]
+      .forEach(function (w, i) { sh.setColumnWidth(i + 1, w); });
+    sh.getRange("H:I").setWrap(true);
+    sh.getRange("L:L").setWrap(true);
+    sh.getRange("S:S").setWrap(true);
+    sh.getRange("B:B").setNumberFormat("dd/mm/yyyy hh:mm");
+    sh.getRange("O:O").setNumberFormat("dd/mm/yyyy");
+    sh.getRange("T:T").setNumberFormat("dd/mm/yyyy");
+    var regla = SpreadsheetApp.newDataValidation().requireValueInList(QUEJAS_ESTADOS, true).setAllowInvalid(false).build();
+    sh.getRange("P2:P").setDataValidation(regla);
+    var cf = function (txt, fondo) {
+      return SpreadsheetApp.newConditionalFormatRule().whenTextEqualTo(txt).setBackground(fondo).setRanges([sh.getRange("P2:P")]).build();
+    };
+    sh.setConditionalFormatRules([cf("Pendiente", "#F4EDE3"), cf("En seguimiento", "#DADADA"), cf("Resuelta", "#A7BA8D"),
+      SpreadsheetApp.newConditionalFormatRule().whenNumberGreaterThan(1).setFontColor("#1F3A5F").setBold(true)
+        .setRanges([sh.getRange("K2:K")]).build()]);
+    sh.hideColumns(21);
+    var rs = ss.insertSheet("Resumen");
+    var q = "'" + QUEJAS_HOJA + "'!A:U";
+    rs.getRange("A1").setValue("Quejas de redes sociales · resumen (se actualiza solo)").setFontWeight("bold").setFontSize(14).setFontColor("#1F3A5F");
+    var bloques = [
+      ["A3", "Por estado de seguimiento", "=QUERY(" + q + ",\"select P, count(A) where A is not null group by P order by count(A) desc label P 'Estado', count(A) 'Quejas'\",1)"],
+      ["D3", "Por sede", "=QUERY(" + q + ",\"select C, count(A) where A is not null group by C order by count(A) desc label C 'Sede', count(A) 'Quejas'\",1)"],
+      ["G3", "Por motivo", "=QUERY(" + q + ",\"select J, count(A) where A is not null group by J order by count(A) desc label J 'Motivo', count(A) 'Quejas'\",1)"],
+      ["J3", "Usuarios con más quejas", "=QUERY(" + q + ",\"select G, D, count(A) where G <> '' group by G, D order by count(A) desc limit 20 label G 'Usuario', D 'Red', count(A) 'Quejas'\",1)"],
+      ["N3", "Por mes", "=QUERY({ARRAYFORMULA(IF(" + "'" + QUEJAS_HOJA + "'!B2:B=\"\",,TEXT('" + QUEJAS_HOJA + "'!B2:B,\"yyyy-mm\"))),'" + QUEJAS_HOJA + "'!A2:A},\"select Col1, count(Col2) where Col2 is not null group by Col1 order by Col1 desc label Col1 'Mes', count(Col2) 'Quejas'\",0)"]
+    ];
+    bloques.forEach(function (b) {
+      var c = rs.getRange(b[0]);
+      c.setValue(b[1]).setFontWeight("bold").setFontColor("#3F7A89");
+      c.offset(1, 0).setFormula(b[2]);
+    });
+    rs.setColumnWidths(1, 16, 120);
+  }
+  return ss.getSheetByName(QUEJAS_HOJA);
+}
+
+function motivoTexto_(m) {
+  return m === "mala" ? "Mala atención o servicio" : m === "costos" ? "Costos o cobros" : m === "otro" ? "Otro" : "";
+}
+
+function queHizo_(estado) {
+  var e = String(estado || "");
+  if (e.indexOf("publicado_y_oculto") === 0) return "Contestó y ocultó el comentario";
+  if (e.indexOf("publicado") === 0) return "Contestó";
+  if (e.indexOf("ignorado_y_oculto") === 0) return "No contestó (insulto o spam) y lo ocultó";
+  if (e.indexOf("ignorado") === 0) return "No contestó";
+  if (e.indexOf("error_publicar") === 0) return "No se pudo publicar la respuesta";
+  return e;
+}
+
+function filaQueja_(a, item, dec, estado, fechaLlegada) {
+  var texto = String(item.texto || "");
+  var sede = (dec && dec.sede) || sedeDe_(texto) || sedeDe_(item.contexto) || "";
+  return [
+    "", fechaLlegada || new Date(), sede,
+    item.red === "instagram" ? "Instagram" : item.red === "tiktok" ? "TikTok" : "Facebook",
+    a.nombre, item.tipo === "mensaje" ? "Mensaje directo" : "Comentario",
+    item.autor || "", texto.slice(0, 2000), (dec && dec.resumen_queja) || "",
+    motivoTexto_(dec && dec.motivo_negativo) || "Otro", "",
+    (dec && dec.respuesta) || "", queHizo_(estado), item.link || "",
+    item.fecha ? new Date(isoFecha_(item.fecha) || item.fecha) : "",
+    "Pendiente", "", "", "", "", String(item.itemId || "")
+  ];
+}
+
+/** Escribe filas nuevas (sin repetir item_id) con su folio y el conteo de quejas del mismo usuario. */
+function agregarQuejas_(sh, filas) {
+  if (!filas.length) return 0;
+  var n = sh.getLastRow();
+  var ya = {};
+  if (n > 1) sh.getRange(2, 21, n - 1, 1).getValues().forEach(function (r) { if (r[0]) ya[String(r[0])] = true; });
+  filas = filas.filter(function (f) { var k = f[20]; if (!k || ya[k]) return false; ya[k] = true; return true; });
+  if (!filas.length) return 0;
+  var inicio = sh.getLastRow() + 1;
+  var fK = [], fN = [];
+  filas.forEach(function (f, i) {
+    var r = inicio + i;
+    f[0] = "Q-" + ("0000" + (r - 1)).slice(-5);
+    fK.push([formulaConteo_(r)]);
+    fN.push([formulaEnlace_(f[13])]);
+    f[10] = ""; f[13] = "";
+  });
+  sh.getRange(inicio, 1, filas.length, QUEJAS_COLS.length).setValues(filas);
+  sh.getRange(inicio, 11, filas.length, 1).setFormulas(fK);
+  sh.getRange(inicio, 14, filas.length, 1).setFormulas(fN);
+  return filas.length;
+}
+
+/* el conteo junta por usuario y red; sin usuario (Facebook casi nunca lo da) queda vacío */
+function formulaConteo_(r) { return '=IF(G' + r + '="","",COUNTIFS(G:G,G' + r + ',D:D,D' + r + '))'; }
+function formulaEnlace_(u) { return u ? '=HYPERLINK("' + String(u).replace(/"/g, "") + '","Ver")' : ""; }
+
+/** Una sola vez: pone el libro en español de México y vuelve a escribir las fórmulas. */
+function arreglarLibroQuejas() {
+  var sh = libroQuejas_();
+  var ss = sh.getParent();
+  ss.setSpreadsheetLocale("es_MX");
+  SpreadsheetApp.flush();
+  var n = sh.getLastRow();
+  if (n > 1) {
+    var ids = sh.getRange(2, 21, n - 1, 1).getValues();
+    var log = hojaLog_();
+    var m = log.getLastRow();
+    var enl = {};
+    var cuentas = {};
+    AGENTES.forEach(function (a) { cuentas[a.id] = a; });
+    log.getRange(2, 2, m - 1, 4).getValues().forEach(function (r) {
+      var a = cuentas[String(r[0])];
+      if (a && r[3]) enl[String(r[3])] = enlace_(a, String(r[1]), String(r[2]), String(r[3]));
+    });
+    var fK = [], fN = [];
+    for (var i = 0; i < n - 1; i++) {
+      fK.push([formulaConteo_(i + 2)]);
+      fN.push([formulaEnlace_(enl[String(ids[i][0])] || "")]);
+    }
+    sh.getRange(2, 11, n - 1, 1).setFormulas(fK);
+    sh.getRange(2, 14, n - 1, 1).setFormulas(fN);
+  }
+  var rs = ss.getSheetByName("Resumen");
+  if (rs) {
+    [["A4"], ["D4"], ["G4"], ["J4"], ["N4"]].forEach(function (c) {
+      var cel = rs.getRange(c[0]);
+      var f = cel.getFormula();
+      if (f) { cel.clearContent(); SpreadsheetApp.flush(); cel.setFormula(f); }
+    });
+  }
+  Logger.log("listo: fórmulas reescritas en " + (n - 1) + " filas. " + ss.getUrl());
+}
+
+/** La llama atender_: si fue queja o comentario negativo, lo apunta para Calidad. Nunca detiene al agente. */
+function registrarQueja_(a, item, dec, estado) {
+  if (!dec || !(dec.negativo || dec.categoria === "queja")) return;
+  try {
+    agregarQuejas_(libroQuejas_(), [filaQueja_(a, item, dec, estado, new Date())]);
+  } catch (e) {
+    Logger.log("registrarQueja_: " + e.message);
+  }
+}
+
+/** Escribe en Registros el enlace del libro de quejas (y lo crea si todavía no existe). */
+function linkReporteQuejas() {
+  var sh = libroQuejas_();
+  Logger.log("Libro de quejas para Calidad: " + sh.getParent().getUrl());
+}
+
+/** Pasa al libro de Calidad las quejas que el agente ya había atendido (agente_log). Córrela hasta que diga "listo". */
+function llenarQuejasAnteriores() {
+  var t0 = Date.now();
+  var p = PropertiesService.getScriptProperties();
+  var log = hojaLog_();
+  var n = log.getLastRow();
+  var desde = Number(p.getProperty("QUEJAS_LLENADO_FILA") || 2);
+  if (desde > n) { Logger.log("listo: no hay más quejas anteriores por pasar"); return; }
+  var sh = libroQuejas_();
+  /* contexto de la publicación: primero lo que guardó la cola de atrasados, luego se pregunta a Meta */
+  var ctx = {};
+  var cola = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(HOJA_COLA);
+  if (cola && cola.getLastRow() > 1) {
+    cola.getRange(2, 3, cola.getLastRow() - 1, 4).getValues().forEach(function (r) { if (r[3]) ctx[String(r[0])] = String(r[3]); });
+  }
+  var cuentas = {};
+  AGENTES.forEach(function (a) { cuentas[a.id] = a; });
+  var toks = {};
+  var posts = {};
+  var vals = log.getRange(desde, 1, n - desde + 1, 15).getValues();
+  var filas = [];
+  var fila = desde;
+  for (var i = 0; i < vals.length; i++, fila++) {
+    if (Date.now() - t0 > 240 * 1000) break;
+    var r = vals[i];
+    var cat = String(r[7]), neg = String(r[8]);
+    if (!(cat === "queja" || neg === "mala" || neg === "costos" || neg === "otro")) continue;
+    var a = cuentas[String(r[1])];
+    if (!a || !r[4]) continue;
+    var red = String(r[2]), tipo = String(r[3]), itemId = String(r[4]);
+    var contexto = ctx[itemId] || "";
+    if (!contexto && tipo === "comentario" && red !== "tiktok" && !sedeDe_(r[6])) {
+      try {
+        if (!toks[a.id]) toks[a.id] = tokenDePagina_(a);
+        var clave = red === "instagram" ? itemId : itemId.split("_")[0];
+        if (!(clave in posts)) {
+          if (red === "instagram") {
+            var m = graphGet_(itemId, { fields: "media{caption}" }, toks[a.id]);
+            posts[clave] = (m.media && m.media.caption) || "";
+          } else {
+            var po = graphGet_(a.pageId + "_" + clave, { fields: "message" }, toks[a.id]);
+            posts[clave] = po.message || "";
+          }
+        }
+        contexto = posts[clave];
+      } catch (e) { posts[itemId.split("_")[0]] = ""; }
+    }
+    var item = { red: red, tipo: tipo, itemId: itemId, autor: String(r[5]), texto: String(r[6]), contexto: contexto,
+                 fecha: r[14] || "", link: enlace_(a, red, tipo, itemId) };
+    var dec = { categoria: cat, negativo: !!neg, motivo_negativo: neg || "otro", respuesta: String(r[9]), sede: "", resumen_queja: "" };
+    filas.push(filaQueja_(a, item, dec, String(r[10]), r[0] instanceof Date ? r[0] : new Date()));
+  }
+  var puestas = agregarQuejas_(sh, filas);
+  p.setProperty("QUEJAS_LLENADO_FILA", String(fila));
+  Logger.log((fila > n ? "listo: " : "falta, vuelve a correrla: ") + puestas + " quejas nuevas en el libro (revisado hasta la fila " + (fila - 1) + " de " + n + "). " + sh.getParent().getUrl());
+}
+
 var MANUAL = {
  "name": "Equilibrio Total",
  "categories": [
