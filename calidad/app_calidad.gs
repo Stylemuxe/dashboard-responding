@@ -1,9 +1,8 @@
 /**
  * App de Calidad · Quejas de reseñas de Google (Equilibrio Total)
  * --------------------------------------------------------------
- * Vive DENTRO del libro "Quejas de reseñas de Google – Seguimiento Calidad"
- * (Extensiones > Apps Script). Es un proyecto aparte del agente de responding:
- * aquí no hay ninguna llave.
+ * Proyecto de Apps Script aparte del agente de responding ("App Calidad - Quejas de Google"):
+ * aquí no hay ninguna llave de Meta, TikTok ni Anthropic.
  *
  * El libro es la base de datos: una pestaña por mes ("Diciembre 2026", "Año 2024"...),
  * columnas A–O. La app solo lee y escribe las columnas de Calidad:
@@ -11,8 +10,12 @@
  *   M Acciones y notas · N Fecha de cierre
  * Nunca toca A–I ni O (los llena la revisión diaria de reseñas).
  *
- * Publicar: Implementar > Nueva implementación > App web,
- *   Ejecutar como: yo · Quién tiene acceso: cualquier usuario con cuenta de Google.
+ * Acceso (decisión de Fabian, 29-dic-2026): la app abre con el link, sin iniciar sesión,
+ * y pide una CLAVE. El libro sigue privado: la app lo lee y escribe con la cuenta de Fabian.
+ *   Publicar: App web · Ejecutar como: yo · Quién tiene acceso: cualquier usuario.
+ *   La clave vive en Propiedades del script (CLAVE_CALIDAD), nunca en este código ni en git.
+ *   nuevaClave() crea una clave nueva (la anterior deja de servir) y la muestra en el registro.
+ *   Tras 20 claves equivocadas en 15 minutos la app se bloquea 15 minutos.
  */
 
 var LIBRO_ID = "10Y1HwrFzx--_bZLrHmmhpncgeliS_tIbOB0Uj4Werc8";
@@ -42,7 +45,7 @@ function fecha_(v, formato) {
 }
 
 /** Todas las quejas de todas las pestañas de mes, más la lista de pestañas (de la más nueva a la más vieja). */
-function getDatos() {
+function getDatos_() {
   var hojas = libro_().getSheets()
     .map(function (sh) { return { sh: sh, nombre: sh.getName(), clave: claveHoja_(sh.getName()) }; })
     .filter(function (h) { return h.clave; })
@@ -68,7 +71,7 @@ function getDatos() {
 }
 
 /** Guarda lo que escribe Calidad (columnas J a N) en la fila de esa queja. */
-function guardar(q) {
+function guardar_(q) {
   var lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
@@ -96,17 +99,57 @@ function guardar(q) {
   }
 }
 
+
+/* ---------- Acceso con clave ---------- */
+function claveGuardada_() { return PropertiesService.getScriptProperties().getProperty("CLAVE_CALIDAD") || ""; }
+
+function revisarClave_(clave) {
+  var cache = CacheService.getScriptCache();
+  var fallos = Number(cache.get("fallos") || 0);
+  if (fallos >= 20) throw new Error("Demasiados intentos. Espera 15 minutos.");
+  var buena = claveGuardada_();
+  if (!buena) throw new Error("La app aún no tiene clave. Avísale a Fabian.");
+  if (String(clave || "").trim().toUpperCase() !== buena) {
+    cache.put("fallos", String(fallos + 1), 900);
+    throw new Error("CLAVE: La clave no es correcta.");
+  }
+}
+
+/** Lo que llama la página: siempre con la clave. */
+function entrar(clave) { revisarClave_(clave); return getDatos_(); }
+function getDatos(clave) { revisarClave_(clave); return getDatos_(); }
+function guardar(q, clave) { revisarClave_(clave); return guardar_(q); }
+
+/** Corre esto en el editor para crear o cambiar la clave; sale en el registro de ejecución. */
+function nuevaClave() {
+  var letras = "ABCDEFGHJKMNPQRSTUVWXYZ23456789", c = "";
+  for (var i = 0; i < 6; i++) c += letras.charAt(Math.floor(Math.random() * letras.length));
+  c = "CAL-" + c;
+  PropertiesService.getScriptProperties().setProperty("CLAVE_CALIDAD", c);
+  CacheService.getScriptCache().remove("fallos");
+  Logger.log("Clave nueva de la app de Calidad: " + c);
+}
+
+/** Prueba de la clave: una equivocada debe fallar y la buena debe entrar. */
+function probarClave() {
+  var mala = "";
+  try { getDatos("NO-ES-LA-CLAVE"); mala = "ENTRÓ (mal)"; } catch (e) { mala = "rechazada (" + e.message + ")"; }
+  CacheService.getScriptCache().remove("fallos");
+  var d = getDatos(claveGuardada_());
+  Logger.log("Clave equivocada: " + mala + " · clave buena: entró, " + d.quejas.length + " quejas");
+}
+
 /** Prueba desde el editor: lee todo, marca una queja como atendida y la regresa como estaba. */
 function probarApp() {
-  var d = getDatos();
+  var d = getDatos_();
   Logger.log("Pestañas: " + d.meses.length + " · quejas: " + d.quejas.length);
   var q = d.quejas.filter(function (x) { return !x.atendida; })[0];
   if (!q) { Logger.log("No hay quejas pendientes para probar."); return; }
   var original = { hoja: q.hoja, fila: q.fila, id: q.id, folio: q.folio, atendida: false, responsable: q.responsable, paciente: q.paciente, notas: q.notas, cierre: q.cierre };
   var marcar = JSON.parse(JSON.stringify(original)); marcar.atendida = true;
-  var r1 = guardar(marcar);
+  var r1 = guardar_(marcar);
   var leida = libro_().getSheetByName(q.hoja).getRange(r1.fila, 10).getValue();
-  guardar(original);
+  guardar_(original);
   var regreso = libro_().getSheetByName(q.hoja).getRange(r1.fila, 10).getValue();
   Logger.log(q.folio + " en " + q.hoja + ": marcada → " + leida + " · regresada → " + regreso);
 }
@@ -188,6 +231,15 @@ details div{margin-top:6px;padding:8px 10px;background:var(--marfil);border-radi
 .error{color:var(--carbon);font-weight:600}
 footer{text-align:center;font-size:12px;color:var(--c-texto-suave);margin-top:28px}
 footer i{display:block;font-size:14px;color:var(--c-marca);margin-bottom:4px}
+.entrada{max-width:420px;margin:40px auto;background:#fff;border:1px solid var(--perla);border-radius:16px;padding:28px 26px;text-align:center}
+.entrada h2{margin:0 0 6px;color:var(--c-marca);font-size:20px}
+.entrada p{margin:0 0 18px;color:var(--c-texto-suave);font-size:13px;line-height:1.5}
+.entrada input[type=password]{width:100%;font-size:18px;letter-spacing:2px;text-align:center;text-transform:uppercase;padding:12px}
+.entrada label.rec{display:flex;gap:8px;align-items:center;justify-content:center;font-size:12.5px;color:var(--c-texto-suave);margin:12px 0 16px}
+.entrada .guardar{width:100%;padding:12px;font-size:15px}
+.entrada .error{margin-top:12px;min-height:18px;font-size:13px}
+.oculto{display:none!important}
+.salir{background:none;border:0;color:var(--c-accion);font-family:inherit;font-size:12px;font-weight:600;cursor:pointer;text-decoration:underline;margin-top:6px}
 @media (max-width:700px){.campos{grid-template-columns:1fr}.kpi b{font-size:22px}.cab{padding:16px}.banda div{padding:14px 16px}.banda h1{font-size:18px}}
 </style></head>
 <body>
@@ -202,6 +254,17 @@ footer i{display:block;font-size:14px;color:var(--c-marca);margin-bottom:4px}
   <div class="banda"><div><h1>Quejas de reseñas de Google</h1><p>Reseñas de 1 a 3 estrellas · seguimiento hasta cerrar cada caso</p></div></div>
 </header>
 <main>
+  <section id="entrada" class="entrada">
+    <h2>Entrar a Calidad</h2>
+    <p>Escribe la clave del área de Calidad. Si no la tienes, pídesela a Fabian.</p>
+    <form id="fEntrar">
+      <input id="clave" type="password" autocomplete="current-password" placeholder="CAL-XXXXXX" aria-label="Clave">
+      <label class="rec"><input id="recordar" type="checkbox" checked> Recordar en este dispositivo</label>
+      <button class="guardar" type="submit" id="bEntrar">Entrar</button>
+      <div id="eEntrar" class="error" role="alert"></div>
+    </form>
+  </section>
+  <div id="app" class="oculto">
   <section class="kpis" aria-label="Resumen">
     <div class="kpi"><span>Quejas en la vista</span><b id="kTotal">–</b></div>
     <div class="kpi pend"><span>Por atender</span><b id="kPend">–</b></div>
@@ -220,13 +283,23 @@ footer i{display:block;font-size:14px;color:var(--c-marca);margin-bottom:4px}
     <label class="buscar">Buscar<input id="fTxt" type="search" placeholder="Nombre, folio o palabra de la reseña"></label>
   </section>
   <div id="lista" class="lista"><div class="cargando">Cargando quejas…</div></div>
-  <footer><i>Todos merecen vivir sin dolor.</i><span id="pie"></span></footer>
+  </div>
+  <footer><i>Todos merecen vivir sin dolor.</i><span id="pie"></span><br><button type="button" id="bSalir" class="salir oculto">Salir y olvidar la clave en este dispositivo</button></footer>
 </main>
 <script>
-var D={meses:[],quejas:[]}, estado="pend";
+var D={meses:[],quejas:[]}, estado="pend", CLAVE="";
+function guardaClave(c,rec){CLAVE=c;try{if(rec)localStorage.setItem("calidadClave",c);else localStorage.removeItem("calidadClave")}catch(e){}}
+function leeClave(){try{return localStorage.getItem("calidadClave")||""}catch(e){return ""}}
+function salir(){try{localStorage.removeItem("calidadClave")}catch(e){};location.reload()}
 function $(id){return document.getElementById(id)}
 function el(tag,cls,txt){var e=document.createElement(tag);if(cls)e.className=cls;if(txt!=null)e.textContent=txt;return e}
-function cargar(){google.script.run.withSuccessHandler(function(d){D=d;armarFiltros();pintar();$("pie").textContent="Datos al "+d.actualizado}).withFailureHandler(function(e){$("lista").innerHTML="";$("lista").appendChild(el("div","vacio error","No se pudieron cargar las quejas: "+e.message))}).getDatos()}
+function mostrarApp(d){D=d;$("entrada").classList.add("oculto");$("app").classList.remove("oculto");$("bSalir").classList.remove("oculto");armarFiltros();pintar();$("pie").textContent="Datos al "+d.actualizado}
+function entrar(c,rec,silencioso){
+  var b=$("bEntrar");b.disabled=true;b.textContent="Entrando…";$("eEntrar").textContent="";
+  google.script.run.withSuccessHandler(function(d){guardaClave(c,rec);mostrarApp(d)})
+  .withFailureHandler(function(e){b.disabled=false;b.textContent="Entrar";var m=String(e.message||e);
+    if(m.indexOf("CLAVE:")>=0){try{localStorage.removeItem("calidadClave")}catch(x){};m=silencioso?"":"La clave no es correcta. Revísala e intenta de nuevo."}
+    $("eEntrar").textContent=m;$("clave").focus()}).entrar(c)}
 function armarFiltros(){
   var m=$("fMes");m.innerHTML="";m.appendChild(new Option("Todos los meses",""));
   D.meses.forEach(function(x){m.appendChild(new Option(x,x))});
@@ -276,7 +349,7 @@ function tarjeta(q){
       iCie.value=res.cierre||"";av.textContent="Guardado a las "+res.guardado;g.disabled=false;b.disabled=false;
       b.className="estado "+(q.atendida?"si":"no");b.textContent=q.atendida?"✓ Atendida por Calidad":"Por atender · marcar ✓";c.className="card"+(q.atendida?" ok":"");
       actualizarKpis();
-    }).withFailureHandler(function(e){av.className="aviso error";av.textContent="No se guardó: "+e.message;g.disabled=false;b.disabled=false}).guardar(datos);
+    }).withFailureHandler(function(e){av.className="aviso error";av.textContent="No se guardó: "+e.message;g.disabled=false;b.disabled=false}).guardar(datos,CLAVE);
   }
   g.onclick=function(){enviar(q.atendida)};
   b.onclick=function(){enviar(!q.atendida)};
@@ -287,7 +360,9 @@ function actualizarKpis(){var base=vista(),pend=base.filter(function(q){return !
 ["fMes","fSede","fEst"].forEach(function(id){$(id).onchange=pintar});
 $("fTxt").oninput=pintar;
 document.querySelectorAll(".seg button").forEach(function(x){x.onclick=function(){estado=x.dataset.e;document.querySelectorAll(".seg button").forEach(function(y){y.setAttribute("aria-pressed",String(y===x))});pintar()}});
-cargar();
+$("fEntrar").onsubmit=function(ev){ev.preventDefault();var c=$("clave").value.trim().toUpperCase();if(!c){$("eEntrar").textContent="Escribe la clave.";return}entrar(c,$("recordar").checked,false)};
+$("bSalir").onclick=salir;
+(function(){var c=leeClave();if(c)entrar(c,true,true);else $("clave").focus()})();
 </script>
 </body></html>`;
 
