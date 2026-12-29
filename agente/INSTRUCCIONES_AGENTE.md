@@ -187,13 +187,11 @@ Solo los comentarios de **primer nivel en anuncios** de la cuenta publicitaria *
 - Las quejas en comentarios públicos se contestan y luego se ocultan (no se borran; se pueden volver a mostrar). Se apaga con `OCULTAR_QUEJAS = false`.
 - Las fallas pasajeras de Meta se reintentan solas y no mandan correo.
 
-### Libro de quejas para Calidad (desde el 29-dic-2026)
+### Libro de quejas para Calidad (desde el 29-dic-2026): SOLO reseñas de Google
 
-- Cada queja o comentario negativo que atiende el agente (Facebook, Instagram, TikTok, también los atrasados y los del webhook) se contesta como siempre **y además** se anota en el libro **"Quejas de redes sociales – Seguimiento Calidad"** (id en la propiedad `QUEJAS_SHEET_ID`), para que Andrés Padrón le dé seguimiento.
-- Es un archivo **aparte** a propósito: quien puede editar el Sheet del agente puede abrir el proyecto de Apps Script y ver sus llaves. A Calidad solo se le comparte el libro de quejas.
-- Hoja **Quejas**: folio, fecha, sede, red, página, tipo, usuario, la queja, resumen (lo escribe Claude), motivo, cuántas quejas lleva ese usuario, respuesta del agente, qué hizo, enlace "Ver", fecha en que se escribió. Las columnas P a T (estado, responsable, paciente/teléfono, acciones, fecha de cierre) son de Calidad: el agente solo agrega filas y nunca las toca.
-- Hoja **Resumen**: quejas por estado, sede, motivo, usuario y mes en que se escribió (se actualiza sola).
-- La sede la saca Claude (campo `sede` del esquema) o, si no, se busca el nombre de la sucursal en el comentario o en la publicación/anuncio (`SEDES_ALIAS`).
-- Facebook casi nunca da el nombre de quien comenta (Meta no lo entrega sin una revisión de la app), así que en Facebook el usuario sale vacío y el conteo por usuario no aplica; el enlace "Ver" abre el comentario.
-- Funciones: `linkReporteQuejas()` da el enlace del libro; `llenarQuejasAnteriores()` pasó las 1,197 quejas que ya estaban en agente_log (no repite); `arreglarLibroQuejas()` pone el libro en es_MX y reescribe fórmulas (el libro se creó en es_ES y las fórmulas daban error).
-- Regla nueva para Claude: una queja real se contesta SIEMPRE aunque traiga groserías; solo se ignoran insultos sin queja concreta.
+- Decisión de Fabian (29-dic-2026): al libro de Calidad **solo van las quejas de las reseñas de Google**. Lo de Facebook, Instagram y TikTok **no** se anota (se quitó `registrarQueja_` y los campos `sede` / `resumen_queja` del agente; el agente sigue contestando y ocultando lo negativo como siempre).
+- Libro: **"Quejas de reseñas de Google – Seguimiento Calidad"**, id `10Y1HwrFzx--_bZLrHmmhpncgeliS_tIbOB0Uj4Werc8`, en la cuenta personal de Fabian. Es un archivo **aparte** a propósito: nunca se comparte el Sheet del agente (quien lo edita puede ver las llaves).
+- Queja = reseña de 1 a 3 estrellas. Arrancó con las 205 de 2021 a dic-2026 (todas ya contestadas).
+- Una pestaña por mes (2025 y 2026; antes de 2025, una por año), de la más nueva a la más vieja, y **Resumen** (por mes: quejas, atendidas, pendientes, % atendido; por sede No/Sí; por estrellas). Plantilla oculta `_plantilla` (sheetId 800) para crear meses nuevos.
+- Columnas: folio, fecha, sede, estrellas, usuario, reseña, respuesta publicada, fecha de respuesta, quejas de ese usuario, **¿Calidad ya la atendió? (No/Sí, etiqueta de color)**, responsable, paciente/teléfono, acciones y notas, fecha de cierre, id_reseña (oculta). J a N son de Calidad: nadie más las toca.
+- Fechas exactas: la página business.google.com/reviews trae los datos en el script `ds:3` (x[8] fecha ms, x[19] estrellas, x[27] código de tienda, x[14] respuesta). Las siguientes páginas llegan por `batchexecute`.
